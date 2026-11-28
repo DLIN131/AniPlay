@@ -195,6 +195,13 @@ button:disabled { opacity: 0.45; cursor: default; }
 .card.selectable.selected .check .ic { opacity: 1; }
 .card.selectable.selected .cover { box-shadow: var(--shadow-2), 0 0 0 3px var(--accent); }
 .card.selectable.selected img { filter: brightness(0.72); }
+.manage-bar .fav { display: inline-flex; align-items: center; gap: 6px; }
+.manage-bar .fav .ic { width: 16px; height: 16px; color: var(--accent); }
+.card .fav-mark {
+  position: absolute; right: 8px; bottom: 8px; width: 26px; height: 26px; border-radius: 50%;
+  display: grid; place-items: center; background: rgba(0, 0, 0, 0.6); color: var(--accent);
+}
+.card .fav-mark .ic { width: 15px; height: 15px; fill: currentColor; }
 .card.selectable:focus-visible { outline: none; }
 .card.selectable:focus-visible .cover { box-shadow: 0 0 0 3px var(--accent); }
 .card .badge {
