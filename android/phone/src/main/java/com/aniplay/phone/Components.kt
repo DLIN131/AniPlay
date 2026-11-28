@@ -1,6 +1,13 @@
 package com.aniplay.phone
 
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Check
+import androidx.compose.material3.Icon
+import androidx.compose.ui.graphics.BlendMode
+import androidx.compose.ui.graphics.ColorFilter
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.layout.Arrangement
@@ -80,6 +87,8 @@ fun AnimeCard(
     modifier: Modifier = Modifier,
     subtitle: String? = null,
     onLongClick: (() -> Unit)? = null,
+    /** 多選模式：null＝不是多選模式，true／false＝有沒有選到 */
+    selected: Boolean? = null,
 ) {
     Column(if (onLongClick != null) modifier.combinedClickable(onLongClick = onLongClick, onClick = onClick) else modifier.clickable(onClick = onClick)) {
         Box(
@@ -88,13 +97,29 @@ fun AnimeCard(
                 .aspectRatio(3f / 4.2f)
                 .clip(RoundedCornerShape(10.dp))
                 .background(CardBg)
+                .then(if (selected == true) Modifier.border(3.dp, Accent, RoundedCornerShape(10.dp)) else Modifier)
         ) {
             AsyncImage(
                 model = item.cover,
                 contentDescription = null,
                 contentScale = ContentScale.Crop,
                 modifier = Modifier.fillMaxSize(),
+                colorFilter = if (selected == true) ColorFilter.tint(Color.Black.copy(alpha = 0.35f), BlendMode.SrcAtop) else null,
             )
+            if (selected != null) {
+                Box(
+                    Modifier
+                        .align(Alignment.TopStart)
+                        .padding(6.dp)
+                        .size(24.dp)
+                        .clip(CircleShape)
+                        .background(if (selected) Accent else Color.Black.copy(alpha = 0.5f))
+                        .border(2.dp, if (selected) Accent else Color.White, CircleShape),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    if (selected) Icon(Icons.Filled.Check, contentDescription = "已選取", tint = Color.White, modifier = Modifier.size(16.dp))
+                }
+            }
             if (item.remarks.isNotEmpty()) {
                 Text(
                     item.remarks,

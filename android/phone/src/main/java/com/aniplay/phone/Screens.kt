@@ -1,5 +1,7 @@
 package com.aniplay.phone
 
+import androidx.activity.compose.BackHandler
+import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -395,9 +397,42 @@ fun MineScreen() {
     var checking by remember { mutableStateOf(false) }
     val scope = rememberCoroutineScope()
     val context = LocalContext.current
+    // 多選：長按作品或按「管理」進入，可以一次移除很多部
+    var selecting by rememberSaveable { mutableStateOf(false) }
+    val selected = remember { mutableStateListOf<Int>() }
+    var confirmRemove by remember { mutableStateOf(false) }
+    val exitSelect = { selecting = false; selected.clear() }
+    BackHandler(enabled = selecting) { exitSelect() }
+    val ids: List<Int> = when (page) {
+        0 -> Store.favorites.map { it.id }
+        1 -> Store.watchLater.map { it.id }
+        else -> Store.history.map { it.anime.id }
+    }
+    // 別台裝置同步過來刪掉的，不要留在已選裡
+    LaunchedEffect(ids) { selected.retainAll(ids.toSet()) }
+    val verb = if (page == 2) "刪除" else "移除"
 
     Column(Modifier.fillMaxSize()) {
-        TopTitle("我的") {
+        if (selecting) {
+            Row(
+                Modifier
+                    .fillMaxWidth()
+                    .background(Surface)
+                    .statusBarsPadding()
+                    .padding(horizontal = 4.dp, vertical = 4.dp)
+                    .height(48.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                IconButton(onClick = exitSelect) { Icon(Icons.Filled.Close, contentDescription = "結束多選") }
+                Text(if (selected.isEmpty()) "選取作品" else "已選 ${selected.size} 部", fontSize = 18.sp, fontWeight = FontWeight.Bold, modifier = Modifier.weight(1f))
+                TextButton(onClick = {
+                    if (selected.size == ids.size) selected.clear() else { selected.clear(); selected.addAll(ids) }
+                }) { Text(if (selected.size == ids.size && ids.isNotEmpty()) "全部取消" else "全選", color = Gray) }
+                TextButton(onClick = { confirmRemove = true }, enabled = selected.isNotEmpty()) {
+                    Text(verb, color = if (selected.isNotEmpty()) Color(0xFFFF6B6B) else Gray.copy(alpha = 0.5f))
+                }
+            }
+        } else TopTitle("我的") {
             if (page == 2 && Store.history.isNotEmpty()) {
                 TextButton(onClick = { confirmClear = true }) { Text("清除紀錄", color = Gray) }
             }
@@ -420,10 +455,18 @@ fun MineScreen() {
                 },
             ) { Text(if (checking) "檢查中…" else "檢查更新", color = Gray) }
         }
-        SyncBanner(onClick = nav.openSync)
-        PrimaryScrollableTabRow(selectedTabIndex = page, containerColor = Bg, contentColor = Accent, edgePadding = 12.dp) {
-            listOf("收藏 ${Store.favorites.size}", "待看 ${Store.watchLater.size}", "觀看紀錄 ${Store.history.size}").forEachIndexed { i, t ->
-                Tab(selected = i == page, onClick = { page = i }, text = { Text(t, color = if (i == page) Accent else Gray) })
+        if (!selecting) SyncBanner(onClick = nav.openSync)
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            PrimaryScrollableTabRow(selectedTabIndex = page, containerColor = Bg, contentColor = Accent, edgePadding = 12.dp, modifier = Modifier.weight(1f)) {
+                listOf("收藏 ${Store.favorites.size}", "待看 ${Store.watchLater.size}", "觀看紀錄 ${Store.history.size}").forEachIndexed { i, t ->
+                    Tab(selected = i == page, onClick = {
+                        if (i != page) selected.clear()
+                        page = i
+                    }, text = { Text(t, color = if (i == page) Accent else Gray) })
+                }
+            }
+            if (!selecting && ids.isNotEmpty()) {
+                TextButton(onClick = { selecting = true }) { Text("管理", color = Gray) }
             }
         }
         val list: List<Pair<Anime, String?>> = when (page) {
@@ -451,10 +494,45 @@ fun MineScreen() {
                 verticalArrangement = Arrangement.spacedBy(14.dp),
             ) {
                 items(list, key = { it.first.id }) { (a, sub) ->
-                    AnimeCard(a, onClick = { nav.openAnime(a) }, subtitle = sub)
+                    val toggle = { if (a.id in selected) selected.remove(a.id) else selected.add(a.id) }
+                    AnimeCard(
+                        a,
+                        onClick = { if (selecting) toggle() else nav.openAnime(a) },
+                        subtitle = sub,
+                        onLongClick = {
+                            if (!selecting) selecting = true
+                            toggle()
+                        },
+                        selected = if (selecting) a.id in selected else null,
+                    )
                 }
             }
         }
+    }
+    if (confirmRemove) {
+        val n = selected.size
+        AlertDialog(
+            onDismissRequest = { confirmRemove = false },
+            title = { Text(if (page == 2) "刪除 $n 部的觀看紀錄？" else "從${listOf("收藏", "待看清單")[page]}移除 $n 部？") },
+            text = { if (page == 2) Text("這幾部的播放進度也會一起刪除。") },
+            confirmButton = {
+                TextButton(onClick = {
+                    val set = selected.toSet()
+                    when (page) {
+                        0 -> Store.removeFavorites(set)
+                        1 -> Store.removeWatchLater(set)
+                        else -> Store.removeHistory(set)
+                    }
+                    confirmRemove = false
+                    selected.clear()
+                    Toast.makeText(context, "已${verb} $n 部", Toast.LENGTH_SHORT).show()
+                    val left = when (page) { 0 -> Store.favorites.size; 1 -> Store.watchLater.size; else -> Store.history.size }
+                    if (left == 0) selecting = false
+                }) { Text(verb, color = Color(0xFFFF6B6B)) }
+            },
+            dismissButton = { TextButton(onClick = { confirmRemove = false }) { Text("取消") } },
+            containerColor = Surface,
+        )
     }
     if (confirmClear) {
         AlertDialog(

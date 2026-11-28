@@ -448,6 +448,16 @@ const store = {
     x.dismissed = true
     this.set('history', h)
   },
+  /** 批量移除：kind＝favorites / later / history；觀看紀錄連播放進度一起刪 */
+  removeMany(kind, ids) {
+    const drop = new Set([...ids].map(Number))
+    if (kind === 'favorites') this.set('favorites', this.favorites().filter((a) => !drop.has(Number(a.id))))
+    else if (kind === 'later') this.set('watch_later', this.later().filter((a) => !drop.has(Number(a.id))))
+    else if (kind === 'history') {
+      this.set('history', this.history().filter((h) => !drop.has(Number(h.anime.id))))
+      kv.keys().filter((k) => k.startsWith('pos_') && drop.has(Number(k.split('_')[1]))).forEach((k) => kv.removeItem(k))
+    }
+  },
   clearHistory() {
     this.set('history', [])
     kv.keys().filter((k) => k.startsWith('pos_')).forEach((k) => kv.removeItem(k))
@@ -990,27 +1000,104 @@ const LOCAL_PAGES = {
   history: { title: '觀看紀錄', empty: '還沒有觀看紀錄' },
 }
 
-function pageLocal(kind) {
+/** 收藏、待看清單、觀看紀錄。「批量管理」：點卡片勾選（Shift 連選），一次移除 */
+function pageLocal(kind, manage = false, note = '') {
   const page = LOCAL_PAGES[kind]
-  const head = h(`<h1 style="display:flex;align-items:center">${page.title}</h1>`)
+  view.innerHTML = ''
+  const head = h(`<h1 class="local-head">${page.title}</h1>`)
   view.appendChild(head)
-  const items = kind === 'favorites' ? store.favorites().map((a) => [a, null])
-    : kind === 'later' ? store.later().map((a) => [a, null])
-    : store.history().map((x) => {
+  const list = () => (kind === 'favorites' ? store.favorites() : kind === 'later' ? store.later() : store.history())
+  const items = kind === 'history'
+    ? store.history().map((x) => {
       const w = watchInfo(x)
       return [{ ...x.anime, remarks: '' }, w.text, { progress: w.progress }]
     })
-  if (kind === 'history' && items.length) {
-    const b = h('<button style="margin-left:auto;font-size:13px">清除全部紀錄</button>')
-    b.onclick = () => { if (confirm('確定清除所有觀看紀錄和播放進度？')) { store.clearHistory(); render() } }
-    head.appendChild(b)
-  }
+    : list().map((a) => [a, null])
   if (!items.length) {
     view.appendChild(h(`<div class="center">${page.empty}</div>`))
     return
   }
-  const grid = h('<div class="grid"></div>')
-  items.forEach(([a, sub, opts]) => grid.appendChild(card(a, sub, opts)))
+  const tools = h('<div class="head-tools"></div>')
+  head.appendChild(tools)
+  const grid = h(`<div class="grid${manage ? ' managing' : ''}"></div>`)
+  if (!manage) {
+    const m = h(`<button class="manage">${icon('check')}批量管理</button>`)
+    m.onclick = () => pageLocal(kind, true)
+    tools.appendChild(m)
+    if (kind === 'history') {
+      const b = h('<button>清除全部紀錄</button>')
+      b.onclick = () => { if (confirm('確定清除所有觀看紀錄和播放進度？')) { store.clearHistory(); render() } }
+      tools.appendChild(b)
+    }
+    items.forEach(([a, sub, opts]) => grid.appendChild(card(a, sub, opts)))
+    view.appendChild(grid)
+    return
+  }
+
+  const selected = new Set()
+  let last = -1
+  const verb = kind === 'history' ? '刪除' : '移除'
+  const bar = h(`<div class="manage-bar" role="toolbar" aria-label="批量管理">
+    <span class="count" aria-live="polite"></span>
+    <button class="all"></button>
+    <button class="danger del" disabled></button>
+    <button class="primary done">完成</button>
+  </div>`)
+  const draw = () => {
+    const n = selected.size
+    bar.querySelector('.count').textContent = n ? `已選 ${n} 部` : note || '點作品來選取（按住 Shift 可以連選）'
+    if (n) note = ''
+    bar.querySelector('.all').textContent = n === items.length ? '全部取消' : '全選'
+    const del = bar.querySelector('.del')
+    del.disabled = !n
+    del.textContent = n ? `${verb}（${n}）` : verb
+  }
+  const cards = items.map(([a, sub, opts], i) => {
+    const el = card(a, sub, opts || {})
+    el.classList.add('selectable')
+    el.setAttribute('role', 'checkbox')
+    el.setAttribute('aria-checked', 'false')
+    el.tabIndex = 0
+    el.querySelector('.cover').appendChild(h(`<span class="check" aria-hidden="true">${icon('check')}</span>`))
+    const set = (on) => {
+      if (on) selected.add(a.id)
+      else selected.delete(a.id)
+      el.classList.toggle('selected', on)
+      el.setAttribute('aria-checked', String(on))
+    }
+    el.onclick = (ev) => {
+      const on = !selected.has(a.id)
+      // Shift＋點：從上一次點的那張到這張，全部設成同一個狀態
+      if (ev.shiftKey && last >= 0) {
+        const [from, to] = last < i ? [last, i] : [i, last]
+        for (let j = from; j <= to; j++) cards[j].set(on)
+      } else {
+        set(on)
+      }
+      last = i
+      draw()
+    }
+    el.onkeydown = (ev) => {
+      if (ev.key === ' ' || ev.key === 'Enter') { ev.preventDefault(); el.click() }
+    }
+    grid.appendChild(el)
+    return { set }
+  })
+  bar.querySelector('.all').onclick = () => {
+    const on = selected.size !== items.length
+    cards.forEach((c) => c.set(on))
+    draw()
+  }
+  bar.querySelector('.del').onclick = () => {
+    const n = selected.size
+    const ask = kind === 'history' ? `要刪除 ${n} 部的觀看紀錄和播放進度嗎？` : `要把 ${n} 部從${page.title}移除嗎？`
+    if (!n || !confirm(ask)) return
+    store.removeMany(kind, selected)
+    pageLocal(kind, list().length > 0, `已${verb} ${n} 部`)
+  }
+  bar.querySelector('.done').onclick = () => pageLocal(kind)
+  draw()
+  view.appendChild(bar)
   view.appendChild(grid)
 }
 

@@ -1,6 +1,13 @@
 package com.aniplay.tv
 
 import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.border
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Check
+import androidx.compose.ui.graphics.BlendMode
+import androidx.compose.ui.graphics.ColorFilter
+import androidx.tv.material3.Icon
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -113,6 +120,8 @@ fun AnimeCard(
     modifier: Modifier = Modifier,
     subtitle: String? = null,
     onLongClick: (() -> Unit)? = null,
+    /** 多選模式：null＝不是多選模式，true／false＝有沒有選到 */
+    selected: Boolean? = null,
 ) {
     val shape = RoundedCornerShape(10.dp)
     Card(
@@ -121,7 +130,10 @@ fun AnimeCard(
         modifier = modifier,
         shape = CardDefaults.shape(shape),
         scale = CardDefaults.scale(focusedScale = 1.07f),
-        border = CardDefaults.border(focusedBorder = Border(BorderStroke(3.dp, Color.White), shape = shape)),
+        border = CardDefaults.border(
+            border = if (selected == true) Border(BorderStroke(3.dp, Accent), shape = shape) else Border.None,
+            focusedBorder = Border(BorderStroke(3.dp, if (selected == true) Accent else Color.White), shape = shape),
+        ),
         colors = CardDefaults.colors(containerColor = CardBg, focusedContainerColor = CardFocusBg),
     ) {
         Box(
@@ -135,7 +147,21 @@ fun AnimeCard(
                 contentDescription = null,
                 contentScale = ContentScale.Crop,
                 modifier = Modifier.fillMaxSize(),
+                colorFilter = if (selected == true) ColorFilter.tint(Color.Black.copy(alpha = 0.35f), BlendMode.SrcAtop) else null,
             )
+            if (selected != null) {
+                Box(
+                    Modifier
+                        .align(Alignment.TopStart)
+                        .padding(8.dp)
+                        .size(28.dp)
+                        .background(if (selected) Accent else Color.Black.copy(alpha = 0.5f), CircleShape)
+                        .border(2.dp, if (selected) Accent else Color.White, CircleShape),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    if (selected) Icon(Icons.Filled.Check, contentDescription = "已選取", tint = Color.White, modifier = Modifier.size(18.dp))
+                }
+            }
             if (item.remarks.isNotEmpty()) {
                 Text(
                     item.remarks,

@@ -116,6 +116,32 @@ object Store {
         changed("history")
     }
 
+    // ---------- 批量移除（收藏／待看／觀看紀錄的「多選」） ----------
+
+    fun removeFavorites(ids: Set<Int>) {
+        if (!favorites.removeAll { it.id in ids }) return
+        sp.edit().putString("favorites", saveAnimes(favorites)).apply()
+        changed("favorites")
+    }
+
+    fun removeWatchLater(ids: Set<Int>) {
+        if (!watchLater.removeAll { it.id in ids }) return
+        sp.edit().putString("watch_later", saveAnimes(watchLater)).apply()
+        changed("watch_later")
+    }
+
+    /** 觀看紀錄連播放進度一起刪 */
+    fun removeHistory(ids: Set<Int>) {
+        if (!history.removeAll { it.anime.id in ids }) return
+        saveHistory()
+        sp.edit().apply {
+            sp.all.keys
+                .filter { (it.startsWith("pos_") || it.startsWith("posd_")) && it.substringAfter('_').substringBefore('_').toIntOrNull() in ids }
+                .forEach(::remove)
+        }.apply()
+        changed("history")
+    }
+
     fun clearHistory() {
         history.clear()
         sp.edit().apply {
