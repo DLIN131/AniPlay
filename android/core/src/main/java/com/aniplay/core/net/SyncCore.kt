@@ -27,8 +27,14 @@ object SyncCore {
 
         fun toJson(): String {
             val o = JSONObject().put("v", 1)
-            for (c in CATS) o.put(c, JSONObject().apply { get(c).forEach { (k, v) -> put(k, v) } })
-            o.put("del", JSONObject().apply { del.forEach { (k, v) -> put(k, v) } })
+            for (c in CATS) {
+                val m = JSONObject()
+                for ((k, v) in get(c)) m.put(k, v)
+                o.put(c, m)
+            }
+            val d = JSONObject()
+            for ((k, t) in del) d.put(k, t)
+            o.put("del", d)
             return o.toString()
         }
     }
