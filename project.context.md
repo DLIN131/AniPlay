@@ -83,10 +83,31 @@
    - 測試要用自己的 userData 和資料夾（`app.setPath('userData', …)`、把 `data-store.js` 複製到暫存資料夾讓 `__dirname` 指過去），不要碰使用者的 `%APPDATA%/AniPlay`；以前的測試共用使用者的 userData，可能也蓋掉過使用者的紀錄。
    - 測試 harness 要加 `app.on('window-all-closed', () => {})`，不然關掉最後一個視窗程式就結束，後面的步驟卡住。
    - 要測全螢幕就用 `webPreferences: { offscreen: true }` 的視窗：HTML 全螢幕可以用、視窗不會出現在螢幕上；`executeJavaScript(code, true)` 帶使用者手勢。
+14. **Kotlin 編譯坑（雲端同步時遇到）**：`LinkedHashMap.forEach { (k, v) -> }` 放在 `JSONObject().apply {}` 裡會跟 Java 的 `forEach(BiConsumer)` 撞成 ambiguous → 用 `for ((k, v) in map)`。`object` 裡 `var user by mutableStateOf(...)` 又寫了 `private fun setUser(...)` → JVM 簽章衝突（屬性 setter 也叫 `setUser`），改名 `saveUser`。Git Bash 的 heredoc 內容有時會被當成命令解析失敗（`unexpected EOF while looking for matching '`），改用 Write 工具寫腳本檔，或用不常見的結束標記（`XEOF`）。
 
 ---
 
 ## 3. 改動紀錄（新的在上面）
+
+### v1.0.19（2026-11-28）雲端同步（三版，Firebase）
+- **Firebase 專案**：`aniplay-fdb5c`（Spark 免費方案），設定在 `desktop/src/sync.js` 的 `FIREBASE` 和 `android/core/.../net/Cloud.kt` 的 `SyncConfig`。設定值清空的話三版都顯示「這個版本還沒設定雲端同步」。在分支 `cloud-sync` 開發（靠 `check.yml` 編譯檢查），squash 合併進 `main` 發版。
+- **Firebase 要開的東西**：Authentication 的「電子郵件/密碼」和「匿名」（電視配對用）、Firestore（正式版模式，`asia-east1`），規則貼 repo 根目錄的 `firestore.rules`。apiKey 不是秘密，可以放 public repo；安全靠規則（`users/{uid}` 只有本人、非匿名帳號能讀寫）。
+- **不用 Firebase SDK**，三版都直接打 REST：
+  - 登入：`identitytoolkit.googleapis.com/v1/accounts:signUp|signInWithPassword|sendOobCode|delete?key=`；換 token：`securetoken.googleapis.com/v1/token`（form：`grant_type=refresh_token`）。
+  - 資料：Firestore `projects/<id>/databases/(default)/documents/users/<uid>`，一個文件、欄位 `json`（stringValue，整份同步資料）＋ `at`。寫入帶 `currentDocument.updateTime=`（沒有文件時 `exists=false`）做樂觀鎖，`FAILED_PRECONDITION`／`ALREADY_EXISTS` 就重讀再合併（最多 4 次）。
+  - 原因：這台電腦沒有 npm 裝不了 SDK；Android 用 SDK 還要 `google-services.json` 和登記 SHA-1。
+- **合併規則**：`desktop/src/sync-core.js` 和 `android/core/.../net/SyncCore.kt` 是同一套，**改一邊要一起改**（Kotlin 有 `src/test/.../SyncCoreTest.kt`，裡面放了一份 JS 寫出來的資料，確認 Kotlin 讀了不會重寫）。
+  - 格式：`fav`／`later`／`hist`／`pos` 各是 `{key: 項目}`，每項有 `t`（最後修改，新的贏）、`o`（排序時間）；`del` 是墓碑 `{"分類:key": 時間}`，90 天清掉。觀看紀錄最多 300 部，不在紀錄裡的進度刪掉。`pos` 的 `p`／`d` 是秒（電腦版本來就存「秒/片長」，Android 存毫秒，另外加 `posd_` 存片長）。
+  - **本機資料不記時間**：同步時跟「上次同步結果」（shadow）比，沒變的沿用舊 `t`、有變的 `t = now - 在清單裡的位置`、shadow 有本機沒有的記墓碑。所以原本存資料的程式碼都不用改，只要在有變動時通知。標記看完／移除只改 `t` 不改 `o`（不會跳到最前面）。
+  - 內容比較用鍵排序後的字串（`stable`），兩個平台寫出來的欄位順序不同也不會一直重傳。內容沒變時整筆沿用 shadow（作品名稱、角標之類的小差異不算修改）。
+  - 等網路的時候本機又改了（播放中每 5 秒存進度）→ 不寫回本機，重跑一次。
+- **什麼時候同步**：啟動、登入後；收藏／待看／紀錄變動 3 秒後；播放進度最多 30 秒一次；開著時每 2 分鐘拉一次；切回視窗／App 回前景（超過 20 秒沒同步）。電腦版在 `kv.setItem/removeItem` 呼叫 `cloud.changed(key)`；Android 在 `Store` 各個修改函式呼叫 `onChange`，前景判斷用 `registerActivityLifecycleCallbacks`（主畫面、播放器都算）。
+- **電腦版**：`sync-core.js`、`sync.js` 在 `app.js` 之前載入（`cloud` 物件只在函式裡用到 `kv`／`store`）。登入資訊和 shadow 存 `data/sync.json`（`data-store.js` 的 `sync:load`／`sync:save`），**不放進 `aniplay-data.json`**，備份檔裡不會有登入憑證；還原備份後下一次同步會把還原的內容當成本機修改推上去。側邊欄「備份與還原」改名「同步與備份」，頁面最上面是雲端同步卡片（登入／註冊／忘記密碼；登入後顯示狀態、立即同步、登出、輸入電視配對碼）。
+- **電視配對**：電視匿名登入 → 建 `pairings/<8 碼>`（`owner`＝匿名 uid、`createdAt`）→ 顯示 QR Code（`aniplay://pair?c=碼`，zxing 產生）和配對碼 → 每 2 秒讀一次。手機／電腦用 `PATCH …?currentDocument.exists=true&updateMask.fieldPaths=token&updateMask.fieldPaths=email` 把**自己的 refresh token** 寫進去（規則：只能寫一次、只能加這兩個欄位、15 分鐘內）→ 電視讀到後刪文件、刪匿名帳號、用那個 refresh token 換成同一個帳號。配對碼 10 分鐘換一組，離開頁面會刪掉。字元集去掉 0 O 1 I。
+- **手機**：「我的」上方「雲端同步」入口 → `SyncScreen`（Email 登入／註冊、讓電視登入）。`aniplay://pair` 深層連結（`MainActivity` 改 `singleTask`，`onNewIntent` 也收）→ 打開帳號同步頁、跳確認框按「允許」。系統相機能不能直接開自訂 scheme 看手機，不行就手動輸入配對碼。
+- **電視**：側邊選單新增「帳號同步」分頁（`tv/SyncScreen.kt`），登出要按兩次。
+- **CI**：新增 `.github/workflows/check.yml`，`main` 以外的分支只跑 `:core:testDebugUnitTest :phone:compileDebugKotlin :tv:compileDebugKotlin`，不發版（這台電腦沒有 JDK，靠它檢查 Android）。
+- **測試**：`sync-core.js` 單元測試（兩台聯集、刪除同步、沒看到刪除的舊資料不會復活、刪了再加回來、看完不改排序、清紀錄連進度、300 部上限、墓碑過期）。電腦版完整流程用 `protocol.handle('https')` 假的 Firebase（scratchpad `sync/harness.js`，兩個獨立 data 資料夾輪流跑）：密碼太短／錯誤訊息、註冊、另一台登入合併、配對碼寫入＋第二次被拒、刪收藏和移除繼續觀看 3 秒後自動同步、第一台收到、沒變動時不寫入、`aniplay-data.json` 裡沒有 token、登出保留紀錄。Android 只有 CI 編譯＋合併規則單元測試，實機沒測過。
 
 ### v1.0.18（2026-11-28）電腦版介面美化（功能不變）
 - **改了什麼**：只動外觀，所有功能、快捷鍵、版面結構照舊。

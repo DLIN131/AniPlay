@@ -420,6 +420,7 @@ fun MineScreen() {
                 },
             ) { Text(if (checking) "檢查中…" else "檢查更新", color = Gray) }
         }
+        SyncBanner(onClick = nav.openSync)
         PrimaryScrollableTabRow(selectedTabIndex = page, containerColor = Bg, contentColor = Accent, edgePadding = 12.dp) {
             listOf("收藏 ${Store.favorites.size}", "待看 ${Store.watchLater.size}", "觀看紀錄 ${Store.history.size}").forEachIndexed { i, t ->
                 Tab(selected = i == page, onClick = { page = i }, text = { Text(t, color = if (i == page) Accent else Gray) })

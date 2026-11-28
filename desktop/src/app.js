@@ -365,8 +365,8 @@ const kv = (() => {
   if (!native) {
     return {
       getItem: (k) => localStorage.getItem(k),
-      setItem: (k, v) => { try { localStorage.setItem(k, String(v)) } catch {} },
-      removeItem: (k) => localStorage.removeItem(k),
+      setItem: (k, v) => { try { localStorage.setItem(k, String(v)) } catch {} cloud.changed(k) },
+      removeItem: (k) => { localStorage.removeItem(k); cloud.changed(k) },
       keys: () => Object.keys(localStorage),
       replace() {},
     }
@@ -389,8 +389,8 @@ const kv = (() => {
   window.addEventListener('pagehide', () => { clearTimeout(timer); native.saveNow({ ...data }) })
   return {
     getItem: (k) => (k in data ? data[k] : null),
-    setItem(k, v) { data[k] = String(v); save() },
-    removeItem(k) { if (k in data) { delete data[k]; save() } },
+    setItem(k, v) { data[k] = String(v); save(); cloud.changed(k) },
+    removeItem(k) { if (k in data) { delete data[k]; save(); cloud.changed(k) } },
     keys: () => Object.keys(data),
     /** 還原備份後換成新資料（主程序已經寫好檔案） */
     replace(map) {
@@ -1536,16 +1536,19 @@ async function pageChangelog() {
 /** 備份與還原：資料檔位置、匯出、從檔案或自動備份還原 */
 async function pageData() {
   const token = route.token
-  view.innerHTML = '<h1>備份與還原</h1>' + loading()
+  view.innerHTML = '<h1>同步與備份</h1>' + loading()
   if (!window.appData) {
-    view.innerHTML = '<h1>備份與還原</h1><div class="note-card">只有電腦版程式可以備份和還原。</div>'
+    view.innerHTML = '<h1>同步與備份</h1><div class="note-card">只有電腦版程式可以備份和還原。</div>'
     return
   }
   const info = await window.appData.info()
   if (route.token !== token) return
   const fmtTime = (ms) => new Date(ms).toLocaleString('zh-TW', { hour12: false })
   const { summary: n } = info
-  view.innerHTML = `<h1>備份與還原</h1>
+  view.innerHTML = `<h1>同步與備份</h1>
+    <h2>雲端同步</h2>
+    <div class="note-card sync-card"></div>
+    <h2>本機紀錄</h2>
     <div class="note-card data-card">
       <div>收藏 <b>${n.favorites}</b> 部　待看 <b>${n.later}</b> 部　觀看紀錄 <b>${n.history}</b> 部</div>
       <div class="muted data-path">紀錄存在：<span></span></div>
@@ -1560,6 +1563,7 @@ async function pageData() {
     <h2>自動備份</h2>
     <div class="muted" style="margin:-4px 0 10px">每天第一次開程式時自動備份一次，保留最新 20 份；還原前也會先把目前的紀錄備份起來。</div>
     <div class="backup-list"></div>`
+  syncCard(view.querySelector('.sync-card'))
   view.querySelector('.data-path span').textContent = info.file
   const status = view.querySelector('.data-status')
   const restored = (map) => {
@@ -1589,6 +1593,114 @@ async function pageData() {
     }
     list.appendChild(row)
   }
+}
+
+/** 雲端同步卡片：沒登入顯示登入表單，登入後顯示同步狀態和「幫電視登入」 */
+function syncCard(box) {
+  const fmtTime = (ms) => new Date(ms).toLocaleString('zh-TW', { hour12: false })
+  let msg = ''
+  let busy = false
+  const draw = () => {
+    if (!box.isConnected) return
+    if (!cloud.configured()) {
+      box.innerHTML = '<div class="muted">這個版本還沒設定雲端同步。</div>'
+      return
+    }
+    const u = cloud.user()
+    if (!u) {
+      // 重畫時保留已經打的字
+      const email = box.querySelector('.sync-email')?.value || ''
+      const pass = box.querySelector('.sync-pass')?.value || ''
+      box.innerHTML = `<div>登入後，收藏、待看清單、觀看紀錄和播放進度會在電腦、手機、電視之間自動同步。</div>
+        <div class="muted">第一次登入時，這台電腦現有的紀錄會和帳號裡的合併，不會被蓋掉。</div>
+        <form class="sync-form">
+          <input class="sync-email" type="email" placeholder="Email" autocomplete="username" required />
+          <input class="sync-pass" type="password" placeholder="密碼（至少 6 個字元）" autocomplete="current-password" required minlength="6" />
+          <div class="data-actions">
+            <button class="primary" type="submit" data-act="in">登入</button>
+            <button type="submit" data-act="up">註冊新帳號</button>
+            <button type="button" class="forgot">忘記密碼</button>
+          </div>
+        </form>
+        <div class="muted sync-msg" role="status"></div>`
+      box.querySelector('.sync-email').value = email
+      box.querySelector('.sync-pass').value = pass
+      const form = box.querySelector('form')
+      form.onsubmit = async (ev) => {
+        ev.preventDefault()
+        if (busy) return
+        const act = ev.submitter?.dataset.act || 'in'
+        busy = true
+        msg = act === 'up' ? '註冊中…' : '登入中…'
+        box.querySelector('.sync-msg').textContent = msg
+        try {
+          await (act === 'up' ? cloud.signUp : cloud.signIn)(form.querySelector('.sync-email').value.trim(), form.querySelector('.sync-pass').value)
+          msg = ''
+        } catch (e) {
+          msg = e.message
+        }
+        busy = false
+        draw()
+      }
+      box.querySelector('.forgot').onclick = async () => {
+        const email = form.querySelector('.sync-email').value.trim()
+        if (!email) { box.querySelector('.sync-msg').textContent = '先在上面填 Email，再按忘記密碼'; return }
+        try {
+          await cloud.resetPassword(email)
+          msg = `重設密碼的信已寄到 ${email}`
+        } catch (e) {
+          msg = e.message
+        }
+        draw()
+      }
+      box.querySelector('.sync-msg').textContent = msg
+      return
+    }
+    const st = cloud.status
+    const line = st.syncing ? '同步中…' : st.error ? `同步失敗：${st.error}` : cloud.lastSync() ? `上次同步：${fmtTime(cloud.lastSync())}` : '尚未同步'
+    const code = box.querySelector('.pair-code')?.value || ''
+    box.innerHTML = `<div>已登入：<b class="sync-who"></b></div>
+      <div class="muted sync-state${st.error ? ' is-error' : ''}" role="status"></div>
+      <div class="data-actions">
+        <button class="primary sync-now"${st.syncing ? ' disabled' : ''}>立即同步</button>
+        <button class="sync-out">登出</button>
+      </div>
+      <div class="pair">
+        <div>讓電視登入這個帳號：在電視版的「帳號同步」頁會看到 8 碼配對碼（也可以用手機掃電視上的 QR Code）</div>
+        <form class="pair-form">
+          <input class="pair-code" placeholder="配對碼，例如 ABCD-2345" maxlength="9" autocomplete="off" spellcheck="false" />
+          <button type="submit">讓電視登入</button>
+        </form>
+        <div class="muted pair-msg" role="status"></div>
+      </div>`
+    box.querySelector('.sync-who').textContent = u.email
+    box.querySelector('.sync-state').textContent = line
+    box.querySelector('.pair-code').value = code
+    box.querySelector('.pair-msg').textContent = msg
+    box.querySelector('.sync-now').onclick = () => cloud.syncNow()
+    box.querySelector('.sync-out').onclick = () => {
+      if (confirm('要登出嗎？這台電腦的紀錄會保留，只是不再同步。')) { msg = ''; cloud.signOut() }
+    }
+    box.querySelector('.pair-form').onsubmit = async (ev) => {
+      ev.preventDefault()
+      if (busy) return
+      busy = true
+      box.querySelector('.pair-msg').textContent = '配對中…'
+      try {
+        await cloud.pairTv(box.querySelector('.pair-code').value)
+        msg = '已送出，電視幾秒內就會登入'
+        box.querySelector('.pair-code').value = ''
+      } catch (e) {
+        msg = e.message
+      }
+      busy = false
+      draw()
+    }
+  }
+  draw()
+  const off = cloud.subscribe(draw)
+  const prev = route.cleanup
+  route.cleanup = () => { off(); prev && prev() }
 }
 
 /** 剛更新完第一次開啟：顯示這次更新了什麼。第一次安裝不顯示 */
@@ -1669,6 +1781,7 @@ async function checkUpdate() {
   } catch {}
 }
 checkUpdate()
+cloud.init()
 
 window.addEventListener('beforeunload', () => route.cleanup && route.cleanup())
 if (!location.hash) location.hash = '#/home'

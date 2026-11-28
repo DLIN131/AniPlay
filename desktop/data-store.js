@@ -167,6 +167,19 @@ function setup() {
   ipcMain.on('data:save', (_e, map) => save(map))
   ipcMain.on('data:save-now', (e, map) => { save(map); e.returnValue = true })
 
+  // 雲端同步的登入資訊和上次同步結果：另外存 data/sync.json，不進備份檔（備份檔裡不要有登入憑證）
+  const syncFile = () => path.join(dir, 'sync.json')
+  ipcMain.on('sync:load', (e) => {
+    try { e.returnValue = JSON.parse(fs.readFileSync(syncFile(), 'utf8')) } catch { e.returnValue = {} }
+  })
+  ipcMain.on('sync:save', (_e, obj) => {
+    try {
+      const tmp = syncFile() + '.tmp'
+      fs.writeFileSync(tmp, JSON.stringify(obj || {}), 'utf8')
+      fs.renameSync(tmp, syncFile())
+    } catch (err) { console.error('save sync failed', err) }
+  })
+
   ipcMain.handle('data:info', () => ({ dir, file: file(), backups: listBackups(), summary: summary(current) }))
   ipcMain.handle('data:open-folder', () => shell.openPath(dir))
 

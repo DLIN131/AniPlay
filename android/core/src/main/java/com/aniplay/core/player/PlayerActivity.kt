@@ -762,7 +762,7 @@ class PlayerActivity : ComponentActivity() {
         val pos = player.currentPosition
         val dur = player.duration
         val done = ended || (dur > 0 && dur - pos < 30_000)
-        Store.savePosition(anime.id, source, episode, if (done) 0L else pos)
+        Store.savePosition(anime.id, source, episode, if (done) 0L else pos, dur.coerceAtLeast(0L))
         // 最後一集看完就不再出現在「繼續觀看」
         if (done && episode == urls.lastIndex) Store.setFinished(anime.id, true)
     }

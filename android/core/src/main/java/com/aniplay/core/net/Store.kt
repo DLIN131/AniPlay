@@ -30,6 +30,10 @@ object Store {
     val history = mutableStateListOf<HistoryItem>()
     val searchWords = mutableStateListOf<String>()
 
+    /** 收藏、待看、紀錄、進度有變時通知雲端同步（key：favorites / watch_later / history / pos_…） */
+    var onChange: ((String) -> Unit)? = null
+    private fun changed(key: String) = onChange?.invoke(key)
+
     fun init(context: Context) {
         if (::sp.isInitialized) return
         sp = context.getSharedPreferences("store", Context.MODE_PRIVATE)
@@ -60,6 +64,7 @@ object Store {
     fun toggleFavorite(a: Anime) {
         if (!favorites.removeAll { it.id == a.id }) favorites.add(0, a)
         sp.edit().putString("favorites", saveAnimes(favorites)).apply()
+        changed("favorites")
     }
 
     // ---------- 待看清單 ----------
@@ -69,6 +74,7 @@ object Store {
     fun toggleWatchLater(a: Anime) {
         if (!watchLater.removeAll { it.id == a.id }) watchLater.add(0, a)
         sp.edit().putString("watch_later", saveAnimes(watchLater)).apply()
+        changed("watch_later")
     }
 
     // ---------- 觀看紀錄 ----------
@@ -80,6 +86,7 @@ object Store {
         history.add(0, item)
         while (history.size > MAX_HISTORY) history.removeAt(history.lastIndex)
         saveHistory()
+        changed("history")
     }
 
     /** 看完最後一集時標記；重新播放任何一集（addHistory）就會變回未看完 */
@@ -88,6 +95,7 @@ object Store {
         if (i < 0 || history[i].finished == finished) return
         history[i] = history[i].copy(finished = finished)
         saveHistory()
+        changed("history")
     }
 
     /** 從「繼續觀看」移除（觀看紀錄保留）；重新播放任何一集就會回來 */
@@ -96,6 +104,7 @@ object Store {
         if (i < 0 || history[i].dismissed) return
         history[i] = history[i].copy(dismissed = true)
         saveHistory()
+        changed("history")
     }
 
     /** 首頁「繼續觀看」要顯示的 */
@@ -104,25 +113,115 @@ object Store {
     fun removeHistory(id: Int) {
         history.removeAll { it.anime.id == id }
         saveHistory()
+        changed("history")
     }
 
     fun clearHistory() {
         history.clear()
         sp.edit().apply {
-            sp.all.keys.filter { it.startsWith("pos_") }.forEach(::remove)
+            sp.all.keys.filter { it.startsWith("pos_") || it.startsWith("posd_") }.forEach(::remove)
             remove("history")
         }.apply()
+        changed("history")
     }
 
-    // ---------- 播放進度（毫秒，看完就清掉） ----------
+    // ---------- 播放進度（毫秒，看完就清掉；posd_ 是片長，同步給電腦版顯示進度條） ----------
 
     private fun posKey(id: Int, source: Int, episode: Int) = "pos_${id}_${source}_$episode"
 
     fun position(id: Int, source: Int, episode: Int) = sp.getLong(posKey(id, source, episode), 0L)
 
-    fun savePosition(id: Int, source: Int, episode: Int, ms: Long) {
+    fun savePosition(id: Int, source: Int, episode: Int, ms: Long, durationMs: Long = 0L) {
         val k = posKey(id, source, episode)
-        sp.edit().apply { if (ms > 0) putLong(k, ms) else remove(k) }.apply()
+        val d = "posd_" + k.removePrefix("pos_")
+        val old = sp.getLong(k, 0L)
+        sp.edit().apply {
+            if (ms > 0) putLong(k, ms) else remove(k).remove(d)
+            if (ms > 0 && durationMs > 0) putLong(d, durationMs)
+        }.apply()
+        if (old / 1000 != ms / 1000) changed(k)
+    }
+
+    // ---------- 雲端同步（合併規則見 SyncCore） ----------
+
+    /** 本機資料轉成同步格式（每一筆帶 i＝在清單裡的位置，越前面越新） */
+    fun syncSnapshot(): SyncCore.State {
+        val s = SyncCore.State()
+        favorites.forEachIndexed { i, a -> s["fav"].getOrPut(a.id.toString()) { JSONObject().put("a", animeJson(a)).put("i", i) } }
+        watchLater.forEachIndexed { i, a -> s["later"].getOrPut(a.id.toString()) { JSONObject().put("a", animeJson(a)).put("i", i) } }
+        history.forEachIndexed { i, h ->
+            s["hist"].getOrPut(h.anime.id.toString()) {
+                JSONObject().put("a", animeJson(h.anime)).put("s", h.source).put("e", h.episode).put("en", h.episodeName)
+                    .put("fin", h.finished).put("dis", h.dismissed).put("i", i)
+            }
+        }
+        for ((k, v) in sp.all) {
+            if (!k.startsWith("pos_")) continue
+            val ms = (v as? Long) ?: continue
+            if (ms < 1000) continue
+            val key = k.removePrefix("pos_")
+            s["pos"][key] = JSONObject().put("p", ms / 1000).put("d", sp.getLong("posd_$key", 0L) / 1000)
+        }
+        return s
+    }
+
+    /** 合併結果寫回本機（本機已經有的作品沿用本機的資料）。要在主執行緒呼叫；回傳有沒有改到東西 */
+    fun applySync(m: SyncCore.State): Boolean {
+        fun animeOf(x: JSONObject): Anime? = x.optJSONObject("a")?.let { runCatching { parseAnime(it) }.getOrNull() }
+        fun animeList(cat: String, current: List<Anime>): List<Anime> {
+            val old = current.associateBy { it.id }
+            return SyncCore.ordered(m[cat]).mapNotNull { (k, x) ->
+                val id = k.toIntOrNull() ?: return@mapNotNull null
+                old[id] ?: animeOf(x)
+            }
+        }
+        var changed = false
+        val fav = animeList("fav", favorites)
+        if (fav != favorites.toList()) {
+            favorites.clear()
+            favorites.addAll(fav)
+            sp.edit().putString("favorites", saveAnimes(favorites)).apply()
+            changed = true
+        }
+        val later = animeList("later", watchLater)
+        if (later != watchLater.toList()) {
+            watchLater.clear()
+            watchLater.addAll(later)
+            sp.edit().putString("watch_later", saveAnimes(watchLater)).apply()
+            changed = true
+        }
+        val oldHist = history.associateBy { it.anime.id }
+        val hist = SyncCore.ordered(m["hist"]).mapNotNull { (k, x) ->
+            val id = k.toIntOrNull() ?: return@mapNotNull null
+            val anime = oldHist[id]?.anime ?: animeOf(x) ?: return@mapNotNull null
+            HistoryItem(anime, x.optInt("s"), x.optInt("e"), x.optString("en"), x.optBoolean("fin"), x.optBoolean("dis"))
+        }
+        if (hist != history.toList()) {
+            history.clear()
+            history.addAll(hist)
+            saveHistory()
+            changed = true
+        }
+        val pos = m["pos"]
+        val e = sp.edit()
+        for (k in sp.all.keys) {
+            val key = k.removePrefix("pos_")
+            if (k.startsWith("pos_") && key !in pos) {
+                e.remove(k).remove("posd_$key")
+                changed = true
+            }
+        }
+        for ((key, x) in pos) {
+            val ms = x.optLong("p") * 1000
+            if (sp.getLong("pos_$key", -1L) / 1000 != ms / 1000) {
+                e.putLong("pos_$key", ms)
+                changed = true
+            }
+            val d = x.optLong("d") * 1000
+            if (d > 0) e.putLong("posd_$key", d)
+        }
+        e.apply()
+        return changed
     }
 
     // ---------- JSON ----------

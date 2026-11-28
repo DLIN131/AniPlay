@@ -23,6 +23,7 @@ import androidx.compose.material.icons.filled.DateRange
 import androidx.compose.material.icons.filled.Favorite
 import androidx.compose.material.icons.filled.Home
 import androidx.compose.material.icons.filled.List
+import androidx.compose.material.icons.filled.Person
 import androidx.compose.material.icons.filled.Info
 import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.Search
@@ -76,6 +77,7 @@ enum class Tab(val label: String, val icon: ImageVector) {
     Favorites("收藏", Icons.Filled.Favorite),
     WatchLater("待看清單", Icons.Filled.Add),
     History("觀看紀錄", Icons.Filled.Refresh),
+    Sync("帳號同步", Icons.Filled.Person),
     Changelog("更新紀錄", Icons.Filled.Info),
 }
 
@@ -215,6 +217,7 @@ fun HomeScaffold(tab: Tab, onTab: (Tab) -> Unit, focusDrawer: Boolean, onFocused
                 Tab.Favorites -> LocalListScreen(LocalList.Favorites)
                 Tab.WatchLater -> LocalListScreen(LocalList.WatchLater)
                 Tab.History -> LocalListScreen(LocalList.History)
+                Tab.Sync -> SyncScreen()
                 Tab.Changelog -> ChangelogScreen()
             }
         }

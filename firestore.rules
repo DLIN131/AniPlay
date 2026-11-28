@@ -1,0 +1,29 @@
+rules_version = '2';
+
+// AniPlay 雲端同步的 Firestore 規則：到 Firebase 主控台「Firestore Database → 規則」整段貼上後按「發布」
+service cloud.firestore {
+  match /databases/{database}/documents {
+
+    function signedIn() { return request.auth != null; }
+    function realUser() { return signedIn() && request.auth.token.firebase.sign_in_provider != 'anonymous'; }
+
+    // 每個帳號一份資料（收藏、待看、觀看紀錄、播放進度），只有本人能讀寫
+    match /users/{uid} {
+      allow read, write: if realUser() && request.auth.uid == uid;
+    }
+
+    // 電視配對：電視（匿名帳號）建立配對碼文件，已登入的手機／電腦把登入憑證寫進去，電視讀到後刪掉
+    match /pairings/{code} {
+      allow create: if signedIn()
+        && request.resource.data.keys().hasOnly(['owner', 'createdAt'])
+        && request.resource.data.owner == request.auth.uid
+        && request.resource.data.createdAt is int;
+      allow read, delete: if signedIn() && resource.data.owner == request.auth.uid;
+      // 只能寫一次、只能加 token / email，配對碼 15 分鐘後失效
+      allow update: if realUser()
+        && !('token' in resource.data)
+        && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['token', 'email'])
+        && request.time.toMillis() < resource.data.createdAt + 900000;
+    }
+  }
+}
