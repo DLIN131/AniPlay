@@ -20,4 +20,6 @@ contextBridge.exposeInMainWorld('appData', {
   openFolder: () => ipcRenderer.invoke('data:open-folder'),
   exportTo: () => ipcRenderer.invoke('data:export'),
   restore: (name) => ipcRenderer.invoke('data:restore', name),
+  syncLoad: () => ipcRenderer.sendSync('sync:load'),
+  syncSave: (obj) => ipcRenderer.send('sync:save', obj),
 })

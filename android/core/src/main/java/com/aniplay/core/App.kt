@@ -3,6 +3,7 @@ package com.aniplay.core
 import android.app.Application
 import android.content.Context
 import android.content.SharedPreferences
+import com.aniplay.core.net.Cloud
 import com.aniplay.core.net.Store
 
 class App : Application() {
@@ -15,6 +16,7 @@ class App : Application() {
         super.onCreate()
         instance = this
         Store.init(this)
+        Cloud.init(this)
     }
 }
 
