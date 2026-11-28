@@ -97,7 +97,7 @@
   - 順手修：備份頁移除 `.json` 副檔名的正則少了反斜線（v1.0.14 被 heredoc 吃掉，`/.json$/` 碰巧也能用）。
 - **注意**：`.chips button` 的背景寫在 `button.on` 後面、權重一樣，所以要另外寫 `.chips button.on`（一開始漏了，線路「繁體中文」選中看不出來）。`.panel .row` 和通用的 `.row`（卡片橫列）同名，面板裡要把 padding／margin／overflow 蓋回來。
 - **測試**（`offscreen` + 靜音的 Electron，獨立 userData／data，畫面不會出現在螢幕上）：首頁、分類、時間表、搜尋、詳情、播放、觀看紀錄、備份、更新紀錄改前改後各截一張比對。功能回歸：播放／暫停、靜音圖示切換；全螢幕按鈕顯示「離開」、全螢幕中按下一集仍維持全螢幕；彈幕設定面板開關；返回退出全螢幕；收藏、待看切換（`is-on`）；繼續觀看 ✕ 移除 → 不跳頁、`dismissed: true`。
-- **環境**：這台電腦沒有 Node／Python／Java。打包用 `ELECTRON_RUN_AS_NODE=1 desktop/node_modules/electron/dist/electron.exe pack.js dist` 代替 node；git 要加 `-c safe.directory=D:/code/another/AniPlay`（資料夾擁有者是舊帳號）。Android 這次沒改（沒有 JDK 無法本機編譯）。
+- **環境**：這台電腦沒有 Node／Python／Java。打包用 `ELECTRON_RUN_AS_NODE=1 ELECTRON_NO_ASAR=1 node_modules/electron/dist/electron.exe pack.js dist`（在 desktop 資料夾）代替 node——**一定要加 `ELECTRON_NO_ASAR=1`**，不然 Electron 的 fs 把舊的 `app.asar` 當資料夾，覆蓋時 `rmdir` 會 ENOTEMPTY 失敗（`data` 有先搬開、失敗也會搬回去）；git 要加 `-c safe.directory=D:/code/another/AniPlay`（資料夾擁有者是舊帳號）。Android 這次沒改（沒有 JDK 無法本機編譯）。
 
 ### v1.0.17（2026-11-17）詳情頁「相關作品」、「繼續觀看」可以自己移除（三版）
 - **相關作品**：詳情頁選集下面列出同系列作品，分「TV 系列」「OVA・SP」「劇場版」三組，各組依年份、季度排，目前這部標「目前這部」；除了自己沒有其他作品就不顯示。詳情先出來，相關作品之後才載入，失敗就不顯示。
