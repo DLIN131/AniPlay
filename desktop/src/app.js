@@ -486,6 +486,25 @@ const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '
 const h = (html) => { const t = document.createElement('template'); t.innerHTML = html.trim(); return t.content.firstElementChild }
 const loading = () => '<div class="center"><div class="spinner"></div></div>'
 
+// 線條風格 SVG 圖示（stroke／fill 跟著文字顏色），取代 emoji：emoji 每台電腦字型不同，大小、顏色都不一致
+const ICONS = {
+  play: '<path d="M7 4.5v15a1 1 0 0 0 1.5.9l12-7.5a1 1 0 0 0 0-1.8l-12-7.5A1 1 0 0 0 7 4.5z" fill="currentColor" stroke="none"/>',
+  pause: '<rect x="6" y="4" width="4" height="16" rx="1.2" fill="currentColor" stroke="none"/><rect x="14" y="4" width="4" height="16" rx="1.2" fill="currentColor" stroke="none"/>',
+  prev: '<path d="M18 5.5v13a1 1 0 0 1-1.6.8L8 13a1.2 1.2 0 0 1 0-2l8.4-6.3a1 1 0 0 1 1.6.8z" fill="currentColor" stroke="none"/><path d="M5 5v14"/>',
+  next: '<path d="M6 5.5v13a1 1 0 0 0 1.6.8L16 13a1.2 1.2 0 0 0 0-2L7.6 4.7A1 1 0 0 0 6 5.5z" fill="currentColor" stroke="none"/><path d="M19 5v14"/>',
+  volume: '<path d="M11 5 6 9H3v6h3l5 4z" fill="currentColor"/><path d="M15.5 8.5a5 5 0 0 1 0 7M18.5 5.5a9 9 0 0 1 0 13"/>',
+  mute: '<path d="M11 5 6 9H3v6h3l5 4z" fill="currentColor"/><path d="m22 9-6 6M16 9l6 6"/>',
+  expand: '<path d="M8 3H5a2 2 0 0 0-2 2v3M21 8V5a2 2 0 0 0-2-2h-3M16 21h3a2 2 0 0 0 2-2v-3M3 16v3a2 2 0 0 0 2 2h3"/>',
+  shrink: '<path d="M8 3v3a2 2 0 0 1-2 2H3M21 8h-3a2 2 0 0 1-2-2V3M16 21v-3a2 2 0 0 1 2-2h3M3 16h3a2 2 0 0 1 2 2v3"/>',
+  back: '<path d="m15 18-6-6 6-6"/>',
+  close: '<path d="M18 6 6 18M6 6l12 12"/>',
+  heart: '<path d="M20.8 4.6a5.5 5.5 0 0 0-7.8 0L12 5.7l-1-1.1a5.5 5.5 0 0 0-7.8 7.8l1 1.1L12 21.2l7.8-7.7 1-1.1a5.5 5.5 0 0 0 0-7.8z"/>',
+  heartFill: '<path d="M20.8 4.6a5.5 5.5 0 0 0-7.8 0L12 5.7l-1-1.1a5.5 5.5 0 0 0-7.8 7.8l1 1.1L12 21.2l7.8-7.7 1-1.1a5.5 5.5 0 0 0 0-7.8z" fill="currentColor"/>',
+  plus: '<path d="M12 5v14M5 12h14"/>',
+  check: '<path d="M20 6 9 17l-5-5"/>',
+}
+const icon = (name) => `<svg class="ic" viewBox="0 0 24 24" aria-hidden="true">${ICONS[name]}</svg>`
+
 function errorBox(msg, retry) {
   const el = h(`<div class="center"><div>${esc(msg)}</div><button>重試</button></div>`)
   el.querySelector('button').onclick = retry
@@ -510,7 +529,7 @@ function card(a, sub, opts = {}) {
   </div>`)
   el.onclick = () => go(opts.href || `#/detail/${a.id}`)
   if (opts.onRemove) {
-    const x = h('<button class="remove" title="從繼續觀看移除">✕</button>')
+    const x = h(`<button class="remove" title="從繼續觀看移除" aria-label="從繼續觀看移除">${icon('close')}</button>`)
     x.onclick = (ev) => { ev.stopPropagation(); opts.onRemove() }
     el.querySelector('.cover').appendChild(x)
   }
@@ -1042,14 +1061,14 @@ async function pageDetail(id) {
     actions.innerHTML = ''
     if (d.sources.length) {
       const resume = last && last.source === source && last.episode < d.sources[source].episodes.length ? last : null
-      const play = h(`<button class="primary">▶ ${resume ? `繼續看第 ${esc(resume.episodeName)} 集` : '開始播放'}</button>`)
+      const play = h(`<button class="primary">${icon('play')}${resume ? `繼續看第 ${esc(resume.episodeName)} 集` : '開始播放'}</button>`)
       play.onclick = () => go(`#/play/${id}/${source}/${resume ? resume.episode : 0}`)
       actions.appendChild(play)
     }
-    const fav = h(`<button>${store.isFav(id) ? '♥ 已收藏' : '♡ 收藏'}</button>`)
+    const fav = h(`<button class="${store.isFav(id) ? 'is-on' : ''}">${store.isFav(id) ? `${icon('heartFill')}已收藏` : `${icon('heart')}收藏`}</button>`)
     fav.onclick = () => { store.toggleFav({ ...a }); draw() }
     actions.appendChild(fav)
-    const later = h(`<button>${store.isLater(id) ? '✓ 已在待看' : '＋ 待看'}</button>`)
+    const later = h(`<button class="${store.isLater(id) ? 'is-on' : ''}">${store.isLater(id) ? `${icon('check')}已在待看` : `${icon('plus')}待看`}</button>`)
     later.onclick = () => { store.toggleLater({ ...a }); draw() }
     actions.appendChild(later)
 
@@ -1123,10 +1142,10 @@ async function pagePlay(id, source, ep) {
         <canvas class="danmaku"></canvas>
         <div class="toast" style="opacity:0"></div>
         <div class="ctrl">
-          <div class="ctrl-top"><button class="back-in">‹</button><span class="ctrl-title">${esc(a.name)}${multi ? `　第 ${esc(e.name)} 集` : ''}</span></div>
+          <div class="ctrl-top"><button class="back-in" title="返回" aria-label="返回">${icon('back')}</button><span class="ctrl-title">${esc(a.name)}${multi ? `　第 ${esc(e.name)} 集` : ''}</span></div>
           <div class="ctrl-click"></div>
           <div class="panel dm-panel">
-            <div class="panel-head"><b>彈幕設定</b><span class="muted dm-count"></span><button class="panel-close">✕</button></div>
+            <div class="panel-head"><b>彈幕設定</b><span class="muted dm-count"></span><button class="panel-close" aria-label="關閉">${icon('close')}</button></div>
             <div class="row"><span class="label">彈幕</span><div class="opts dm-on"></div></div>
             <div class="row"><span class="label">時間微調</span><div class="opts"><button class="dm-minus">−0.5s</button><span class="dm-offset"></span><button class="dm-plus">+0.5s</button><button class="dm-zero">歸零</button></div></div>
             <div class="row"><span class="label">字體大小</span><div class="opts dm-size"></div></div>
@@ -1134,32 +1153,32 @@ async function pagePlay(id, source, ep) {
             <div class="row"><span class="label">顯示範圍</span><div class="opts dm-area"></div></div>
           </div>
           <div class="panel ep-panel">
-            <div class="panel-head"><b>選集</b>${d.sources.length > 1 ? `<span class="muted">${esc(src.name)}</span>` : ''}<button class="panel-close">✕</button></div>
+            <div class="panel-head"><b>選集</b>${d.sources.length > 1 ? `<span class="muted">${esc(src.name)}</span>` : ''}<button class="panel-close" aria-label="關閉">${icon('close')}</button></div>
             <div class="episodes"></div>
           </div>
           <div class="panel speed-panel">
-            <div class="panel-head"><b>播放速度</b><button class="panel-close">✕</button></div>
+            <div class="panel-head"><b>播放速度</b><button class="panel-close" aria-label="關閉">${icon('close')}</button></div>
             <div class="opts speed-opts"></div>
           </div>
           <div class="ctrl-bottom">
             <div class="seek"><div class="seek-buf"></div><div class="seek-play"></div><div class="seek-knob"></div><div class="seek-tip"></div></div>
             <div class="ctrl-row">
-              <button class="c-play" title="播放／暫停（空白鍵）">▶</button>
-              ${multi ? '<button class="c-prev" title="上一集（P）">⏮</button><button class="c-next" title="下一集（N）">⏭</button>' : ''}
+              <button class="c-play" title="播放／暫停（空白鍵）" aria-label="播放／暫停">${icon('play')}</button>
+              ${multi ? `<button class="c-prev" title="上一集（P）" aria-label="上一集">${icon('prev')}</button><button class="c-next" title="下一集（N）" aria-label="下一集">${icon('next')}</button>` : ''}
               <span class="c-time">0:00 / 0:00</span>
-              <button class="c-mute" title="靜音">🔊</button><input class="c-vol" type="range" min="0" max="1" step="0.05">
+              <button class="c-mute" title="靜音" aria-label="靜音">${icon('volume')}</button><input class="c-vol" type="range" min="0" max="1" step="0.05">
               <span class="grow"></span>
               <button class="c-dm" title="彈幕開關（D）">彈</button>
               <button class="c-dmset" title="彈幕設定">彈幕設定</button>
               <button class="c-speed" title="播放速度">1x</button>
               ${multi ? '<button class="c-eps" title="選集">選集</button>' : ''}
-              <button class="c-fs" title="全螢幕（F／雙擊影片）">⛶</button>
+              <button class="c-fs" title="全螢幕（F／雙擊影片）" aria-label="全螢幕">${icon('expand')}</button>
             </div>
           </div>
         </div>
       </div>
       <div class="player-title">
-        <button class="back">‹ 返回</button>
+        <button class="back">${icon('back')}返回</button>
         <h1>${esc(a.name)}${multi ? `　第 ${esc(e.name)} 集` : ''}</h1>
       </div>
       <div class="keys">空白鍵 暫停／播放　← → 快退／快進 10 秒　↑ ↓ 音量　F 全螢幕　N 下一集　P 上一集　D 彈幕開關　[ ] 彈幕時間微調　Esc 關閉面板／離開全螢幕</div>
@@ -1250,7 +1269,8 @@ async function pagePlay(id, source, ep) {
   const vol = $('.c-vol')
   const muteBtn = $('.c-mute')
   const drawState = () => {
-    playBtn.textContent = video.paused || video.ended ? '▶' : '❚❚'
+    const playIcon = video.paused || video.ended ? 'play' : 'pause'
+    if (playBtn.dataset.icon !== playIcon) { playBtn.dataset.icon = playIcon; playBtn.innerHTML = icon(playIcon) }
     const dur = video.duration || 0
     const t = video.currentTime || 0
     timeEl.textContent = `${fmt(t)} / ${dur ? fmt(dur) : '--:--'}`
@@ -1261,7 +1281,8 @@ async function pagePlay(id, source, ep) {
     for (let i = 0; i < video.buffered.length; i++) if (video.buffered.start(i) <= t + 1) buf = Math.max(buf, video.buffered.end(i))
     $('.seek-buf').style.width = (dur ? (buf / dur) * 100 : 0) + '%'
     vol.value = video.muted ? 0 : video.volume
-    muteBtn.textContent = video.muted || video.volume === 0 ? '🔇' : '🔊'
+    const muteIcon = video.muted || video.volume === 0 ? 'mute' : 'volume'
+    if (muteBtn.dataset.icon !== muteIcon) { muteBtn.dataset.icon = muteIcon; muteBtn.innerHTML = icon(muteIcon) }
   }
   ;['timeupdate', 'play', 'pause', 'progress', 'durationchange', 'volumechange', 'ended'].forEach((ev) => video.addEventListener(ev, drawState))
 
@@ -1355,7 +1376,7 @@ async function pagePlay(id, source, ep) {
     else document.documentElement.requestFullscreen().catch(() => {})
   }
   $('.c-fs').onclick = toggleFs
-  const drawFs = () => { $('.c-fs').textContent = document.fullscreenElement ? '⛶ 離開' : '⛶' }
+  const drawFs = () => { $('.c-fs').innerHTML = document.fullscreenElement ? `${icon('shrink')}<span>離開</span>` : icon('expand') }
   const onFsChange = () => { drawFs(); showCtrl() }
   document.addEventListener('fullscreenchange', onFsChange)
   drawFs()
@@ -1560,9 +1581,9 @@ async function pageData() {
   if (!info.backups.length) list.innerHTML = '<div class="muted">還沒有自動備份</div>'
   for (const b of info.backups) {
     const row = h(`<div class="backup-row"><span class="name"></span><span class="muted">${fmtTime(b.time)}　${Math.max(1, Math.round(b.size / 1024))} KB</span><button>還原</button></div>`)
-    row.querySelector('.name').textContent = b.name.replace(/.json$/, '')
+    row.querySelector('.name').textContent = b.name.replace(/\.json$/, '')
     row.querySelector('button').onclick = () => {
-      if (!confirm(`要用「${b.name.replace(/.json$/, '')}」的備份取代目前的紀錄嗎？
+      if (!confirm(`要用「${b.name.replace(/\.json$/, '')}」的備份取代目前的紀錄嗎？
 目前的紀錄會先另外備份一份。`)) return
       window.appData.restore(b.name).then(restored, fail)
     }
