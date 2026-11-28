@@ -40,4 +40,8 @@ dependencies {
     api("androidx.media3:media3-exoplayer-hls:1.6.1")
     api("androidx.media3:media3-ui:1.6.1")
     api("androidx.media3:media3-datasource-okhttp:1.6.1")
+
+    // 雲端同步合併規則的單元測試（Android 的 org.json 在 JVM 測試裡是空殼，要另外放真的）
+    testImplementation("junit:junit:4.13.2")
+    testImplementation("org.json:json:20240303")
 }

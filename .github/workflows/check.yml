@@ -25,4 +25,4 @@ jobs:
       - name: Compile phone + TV
         run: |
           chmod +x gradlew
-          ./gradlew :phone:compileDebugKotlin :tv:compileDebugKotlin --no-daemon
+          ./gradlew :core:testDebugUnitTest :phone:compileDebugKotlin :tv:compileDebugKotlin --no-daemon
