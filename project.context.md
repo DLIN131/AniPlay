@@ -89,6 +89,13 @@
 
 ## 3. 改動紀錄（新的在上面）
 
+### v1.0.20（2026-11-28）收藏、待看清單、觀看紀錄批量管理（三版）
+- **電腦版**（`pageLocal(kind, manage, note)`）：標題右邊「批量管理」→ 上方出現黏住的工具列（已選幾部、全選／全部取消、移除（N）、完成）。點卡片是勾選不是開作品頁，Shift＋點連選（從上一次點的到這次，全部設成同一個狀態），卡片是 `role=checkbox`、Tab 可聚焦、空白鍵／Enter 勾選。移除前 `confirm`，移除完留在管理模式並在工具列顯示「已移除 N 部」，全部移除就回到空白頁。`store.removeMany(kind, ids)`：觀看紀錄連 `pos_` 進度一起刪。CSS：`.manage-bar`（sticky、毛玻璃）、`.card.selectable .check`（左上圓形勾選，選中時漸層＋外框、封面變暗）、`button.danger`、`button:disabled`。
+- **手機**（`MineScreen`）：分頁列右邊「管理」，或**長按作品**進入多選；上方換成多選列（✕、已選 N 部、全選、移除／刪除）＋確認框，返回鍵結束多選；換分頁清掉已選；同步刪掉的作品會自動從已選拿掉（`LaunchedEffect(ids)`）。
+- **電視**（`LocalListScreen`）：標題列「批量管理」或長按 OK 進入，OK 勾選；「移除 N 部」要按兩次（第二次顯示「再按一次確定移除」，已選數量變了就重置），返回鍵結束多選。
+- 兩個 Android 版的 `AnimeCard` 加 `selected: Boolean?`（null＝不是多選），左上角勾選圈＋粉紅外框＋封面變暗。`Store` 新增 `removeFavorites`／`removeWatchLater`／`removeHistory(ids)`（紀錄連 `pos_`／`posd_` 一起刪），都會通知雲端同步。
+- **測試**：電腦版 `offscreen` 靜音 Electron（獨立資料夾）：進入管理、Shift 連選 1～4、點卡片不跳頁、移除後剩下的、全選、完成、觀看紀錄刪除連進度、待看全部移除變空白頁、按取消不刪；截圖確認勾選樣式（勾選動畫 150ms，截圖前要等一下不然看到的是透明的勾）。Android 只有 CI 編譯（`batch-manage` 分支）。
+
 ### v1.0.19（2026-11-28）雲端同步（三版，Firebase）
 - **Firebase 專案**：`aniplay-fdb5c`（Spark 免費方案），設定在 `desktop/src/sync.js` 的 `FIREBASE` 和 `android/core/.../net/Cloud.kt` 的 `SyncConfig`。設定值清空的話三版都顯示「這個版本還沒設定雲端同步」。在分支 `cloud-sync` 開發（靠 `check.yml` 編譯檢查），squash 合併進 `main` 發版。
 - **Firebase 要開的東西**：Authentication 的「電子郵件/密碼」和「匿名」（電視配對用）、Firestore（正式版模式，`asia-east1`），規則貼 repo 根目錄的 `firestore.rules`。apiKey 不是秘密，可以放 public repo；安全靠規則（`users/{uid}` 只有本人、非匿名帳號能讀寫）。

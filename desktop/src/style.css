@@ -169,6 +169,34 @@ h2 .more:hover { color: var(--text); background: rgba(255, 255, 255, 0.06); }
 .card:hover .cover { transform: translateY(-4px); box-shadow: var(--shadow-2), 0 0 0 2px var(--accent); }
 .card img { width: 100%; height: 100%; object-fit: cover; display: block; transition: transform 400ms var(--ease); }
 .card:hover img { transform: scale(1.04); }
+
+/* 批量管理 */
+.local-head { display: flex; align-items: center; gap: 12px; }
+.head-tools { margin-left: auto; display: flex; gap: 8px; }
+.head-tools button { font-size: 13px; display: inline-flex; align-items: center; gap: 6px; }
+.head-tools .ic { width: 16px; height: 16px; }
+.manage-bar {
+  position: sticky; top: 0; z-index: 5; display: flex; align-items: center; gap: 10px; flex-wrap: wrap;
+  margin: 0 0 18px; padding: 10px 14px; border-radius: var(--r-l);
+  background: rgba(24, 24, 34, 0.86); border: 1px solid var(--line-strong);
+  backdrop-filter: blur(14px); box-shadow: var(--shadow-1);
+}
+.manage-bar .count { flex: 1; min-width: 160px; color: var(--text-dim); font-size: 14px; }
+button.danger { background: rgba(255, 92, 99, 0.18); border: 1px solid rgba(255, 92, 99, 0.45); color: #ffc2c4; }
+button.danger:hover:not(:disabled) { background: rgba(255, 92, 99, 0.32); }
+button:disabled { opacity: 0.45; cursor: default; }
+.card.selectable .check {
+  position: absolute; top: 8px; left: 8px; width: 26px; height: 26px; border-radius: 50%;
+  display: grid; place-items: center; color: #fff; background: rgba(0, 0, 0, 0.55); border: 2px solid rgba(255, 255, 255, 0.85);
+  transition: background var(--fast), border-color var(--fast), transform var(--fast);
+}
+.card.selectable .check .ic { width: 15px; height: 15px; opacity: 0; stroke-width: 3; transition: opacity var(--fast); }
+.card.selectable.selected .check { background: var(--accent-grad); border-color: transparent; transform: scale(1.08); }
+.card.selectable.selected .check .ic { opacity: 1; }
+.card.selectable.selected .cover { box-shadow: var(--shadow-2), 0 0 0 3px var(--accent); }
+.card.selectable.selected img { filter: brightness(0.72); }
+.card.selectable:focus-visible { outline: none; }
+.card.selectable:focus-visible .cover { box-shadow: 0 0 0 3px var(--accent); }
 .card .badge {
   position: absolute; left: 0; right: 0; bottom: 0;
   padding: 22px 9px 7px;

@@ -25,7 +25,9 @@ import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.runtime.Composable
+import androidx.activity.compose.BackHandler
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
@@ -247,14 +249,53 @@ enum class LocalList(val title: String, val empty: String) {
 @Composable
 fun LocalListScreen(kind: LocalList) {
     val nav = LocalNav.current
+    val list: List<Pair<com.aniplay.core.net.Anime, String?>> = when (kind) {
+        LocalList.Favorites -> Store.favorites.map { it to null }
+        LocalList.WatchLater -> Store.watchLater.map { it to null }
+        LocalList.History -> Store.history.map { it.anime.copy(remarks = "") to if (it.finished) "已看完" else "看到第 ${it.episodeName} 集" }
+    }
+    // 多選：按「批量管理」或長按 OK 進入，按 OK 勾選，一次移除。移除要按兩次確認
+    var selecting by remember { mutableStateOf(false) }
+    val selected = remember { mutableStateListOf<Int>() }
+    var confirming by remember { mutableStateOf(false) }
+    val ids = list.map { it.first.id }
+    LaunchedEffect(ids) {
+        selected.retainAll(ids.toSet())
+        if (ids.isEmpty()) selecting = false
+    }
+    LaunchedEffect(selected.size) { confirming = false }
+    BackHandler(enabled = selecting) {
+        selecting = false
+        selected.clear()
+    }
+    val verb = if (kind == LocalList.History) "刪除" else "移除"
     Column(Modifier.fillMaxSize()) {
-        ScreenTitle(kind.title) {
-            if (kind == LocalList.History && Store.history.isNotEmpty()) TvButton(onClick = Store::clearHistory) { Text("清除全部紀錄") }
-        }
-        val list: List<Pair<com.aniplay.core.net.Anime, String?>> = when (kind) {
-            LocalList.Favorites -> Store.favorites.map { it to null }
-            LocalList.WatchLater -> Store.watchLater.map { it to null }
-            LocalList.History -> Store.history.map { it.anime.copy(remarks = "") to if (it.finished) "已看完" else "看到第 ${it.episodeName} 集" }
+        ScreenTitle(if (selecting) "${kind.title}・已選 ${selected.size} 部" else kind.title) {
+            if (selecting) {
+                TvButton(onClick = {
+                    if (selected.size == ids.size) selected.clear() else { selected.clear(); selected.addAll(ids) }
+                }) { Text(if (selected.size == ids.size) "全部取消" else "全選") }
+                if (selected.isNotEmpty()) {
+                    TvButton(onClick = {
+                        if (!confirming) {
+                            confirming = true
+                        } else {
+                            val set = selected.toSet()
+                            when (kind) {
+                                LocalList.Favorites -> Store.removeFavorites(set)
+                                LocalList.WatchLater -> Store.removeWatchLater(set)
+                                LocalList.History -> Store.removeHistory(set)
+                            }
+                            selected.clear()
+                            confirming = false
+                        }
+                    }, selected = confirming) { Text(if (confirming) "再按一次確定$verb" else "$verb ${selected.size} 部") }
+                }
+                TvButton(onClick = { selecting = false; selected.clear() }) { Text("完成") }
+            } else if (list.isNotEmpty()) {
+                TvButton(onClick = { selecting = true }) { Text("批量管理") }
+                if (kind == LocalList.History) TvButton(onClick = Store::clearHistory) { Text("清除全部紀錄") }
+            }
         }
         if (list.isEmpty()) {
             Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
@@ -270,7 +311,17 @@ fun LocalListScreen(kind: LocalList) {
             verticalArrangement = Arrangement.spacedBy(18.dp),
         ) {
             items(list, key = { it.first.id }) { (a, sub) ->
-                AnimeCard(a, onClick = { nav.openAnime(a) }, subtitle = sub)
+                val toggle = { if (a.id in selected) selected.remove(a.id) else selected.add(a.id) }
+                AnimeCard(
+                    a,
+                    onClick = { if (selecting) toggle() else nav.openAnime(a) },
+                    subtitle = sub,
+                    onLongClick = {
+                        if (!selecting) selecting = true
+                        toggle()
+                    },
+                    selected = if (selecting) a.id in selected else null,
+                )
             }
         }
         Spacer(Modifier.height(8.dp))
