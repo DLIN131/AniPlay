@@ -186,7 +186,7 @@ object Cloud {
         }
         idToken = t.idToken
         idExp = System.currentTimeMillis() + t.expiresIn * 1000
-        if (t.refreshToken != u.refreshToken) setUser(u.copy(refreshToken = t.refreshToken))
+        if (t.refreshToken != u.refreshToken) saveUser(u.copy(refreshToken = t.refreshToken))
         return idToken
     }
 
@@ -198,7 +198,7 @@ object Cloud {
 
     // ---------- 登入 ----------
 
-    private fun setUser(u: User?) {
+    private fun saveUser(u: User?) {
         user = u
         sp.edit().apply {
             if (u == null) remove("uid").remove("email").remove("refresh")
@@ -213,7 +213,7 @@ object Cloud {
         idToken = id
         idExp = System.currentTimeMillis() + expiresIn * 1000
         error = ""
-        setUser(User(uid, email, refreshToken))
+        saveUser(User(uid, email, refreshToken))
         syncNow()
     }
 
@@ -241,7 +241,7 @@ object Cloud {
         error = ""
         sp.edit().remove("shadow").putLong("last", 0L).apply()
         lastSync = 0L
-        setUser(null)
+        saveUser(null)
     }
 
     // ---------- 同步 ----------
