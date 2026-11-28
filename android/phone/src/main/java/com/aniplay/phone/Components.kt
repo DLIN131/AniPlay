@@ -5,6 +5,7 @@ import androidx.compose.foundation.border
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Check
+import androidx.compose.material.icons.filled.Favorite
 import androidx.compose.material3.Icon
 import androidx.compose.ui.graphics.BlendMode
 import androidx.compose.ui.graphics.ColorFilter
@@ -89,6 +90,8 @@ fun AnimeCard(
     onLongClick: (() -> Unit)? = null,
     /** 多選模式：null＝不是多選模式，true／false＝有沒有選到 */
     selected: Boolean? = null,
+    /** 右下角標愛心（待看、觀看紀錄多選時，標出已經收藏的） */
+    favMark: Boolean = false,
 ) {
     Column(if (onLongClick != null) modifier.combinedClickable(onLongClick = onLongClick, onClick = onClick) else modifier.clickable(onClick = onClick)) {
         Box(
@@ -118,6 +121,19 @@ fun AnimeCard(
                     contentAlignment = Alignment.Center,
                 ) {
                     if (selected) Icon(Icons.Filled.Check, contentDescription = "已選取", tint = Color.White, modifier = Modifier.size(16.dp))
+                }
+            }
+            if (favMark) {
+                Box(
+                    Modifier
+                        .align(Alignment.BottomEnd)
+                        .padding(6.dp)
+                        .size(24.dp)
+                        .clip(CircleShape)
+                        .background(Color.Black.copy(alpha = 0.6f)),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    Icon(Icons.Filled.Favorite, contentDescription = "已收藏", tint = Accent, modifier = Modifier.size(14.dp))
                 }
             }
             if (item.remarks.isNotEmpty()) {

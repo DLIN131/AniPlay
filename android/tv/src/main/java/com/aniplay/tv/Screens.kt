@@ -269,12 +269,31 @@ fun LocalListScreen(kind: LocalList) {
         selected.clear()
     }
     val verb = if (kind == LocalList.History) "刪除" else "移除"
+    var note by remember { mutableStateOf("") }
+    LaunchedEffect(selected.size) { if (selected.isNotEmpty()) note = "" }
     Column(Modifier.fillMaxSize()) {
-        ScreenTitle(if (selecting) "${kind.title}・已選 ${selected.size} 部" else kind.title) {
+        ScreenTitle(
+            when {
+                !selecting -> kind.title
+                selected.isEmpty() && note.isNotEmpty() -> "${kind.title}・$note"
+                else -> "${kind.title}・已選 ${selected.size} 部"
+            },
+        ) {
             if (selecting) {
                 TvButton(onClick = {
                     if (selected.size == ids.size) selected.clear() else { selected.clear(); selected.addAll(ids) }
                 }) { Text(if (selected.size == ids.size) "全部取消" else "全選") }
+                // 待看、觀看紀錄：把選的加到收藏
+                if (kind != LocalList.Favorites && selected.isNotEmpty()) {
+                    TvButton(onClick = {
+                        val set = selected.toSet()
+                        val pick = if (kind == LocalList.WatchLater) Store.watchLater.filter { it.id in set }
+                        else Store.history.filter { it.anime.id in set }.map { it.anime }
+                        val added = Store.addFavorites(pick)
+                        selected.clear()
+                        note = if (added == 0) "選的作品都已經在收藏裡" else "已加入收藏 $added 部"
+                    }) { Text("加到收藏 ${selected.size} 部") }
+                }
                 if (selected.isNotEmpty()) {
                     TvButton(onClick = {
                         if (!confirming) {
@@ -321,6 +340,7 @@ fun LocalListScreen(kind: LocalList) {
                         toggle()
                     },
                     selected = if (selecting) a.id in selected else null,
+                    favMark = selecting && kind != LocalList.Favorites && Store.isFavorite(a.id),
                 )
             }
         }

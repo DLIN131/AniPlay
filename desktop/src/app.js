@@ -448,6 +448,19 @@ const store = {
     x.dismissed = true
     this.set('history', h)
   },
+  /** 一次加很多部到收藏（從待看、觀看紀錄的批量管理），已經收藏的略過；回傳實際加了幾部 */
+  addFavMany(list) {
+    const f = this.favorites()
+    const have = new Set(f.map((a) => Number(a.id)))
+    const add = []
+    for (const a of list) {
+      if (have.has(Number(a.id))) continue
+      have.add(Number(a.id))
+      add.push({ ...a })
+    }
+    if (add.length) this.set('favorites', [...add, ...f])
+    return add.length
+  },
   /** 批量移除：kind＝favorites / later / history；觀看紀錄連播放進度一起刪 */
   removeMany(kind, ids) {
     const drop = new Set([...ids].map(Number))
@@ -1040,6 +1053,7 @@ function pageLocal(kind, manage = false, note = '') {
   const bar = h(`<div class="manage-bar" role="toolbar" aria-label="批量管理">
     <span class="count" aria-live="polite"></span>
     <button class="all"></button>
+    ${kind === 'favorites' ? '' : `<button class="fav" disabled>${icon('heart')}<span></span></button>`}
     <button class="danger del" disabled></button>
     <button class="primary done">完成</button>
   </div>`)
@@ -1051,6 +1065,11 @@ function pageLocal(kind, manage = false, note = '') {
     const del = bar.querySelector('.del')
     del.disabled = !n
     del.textContent = n ? `${verb}（${n}）` : verb
+    const fav = bar.querySelector('.fav')
+    if (fav) {
+      fav.disabled = !n
+      fav.querySelector('span').textContent = n ? `加到收藏（${n}）` : '加到收藏'
+    }
   }
   const cards = items.map(([a, sub, opts], i) => {
     const el = card(a, sub, opts || {})
@@ -1059,6 +1078,10 @@ function pageLocal(kind, manage = false, note = '') {
     el.setAttribute('aria-checked', 'false')
     el.tabIndex = 0
     el.querySelector('.cover').appendChild(h(`<span class="check" aria-hidden="true">${icon('check')}</span>`))
+    // 待看、觀看紀錄裡已經收藏的，右下角標一顆愛心
+    if (kind !== 'favorites' && store.isFav(a.id)) {
+      el.querySelector('.cover').appendChild(h(`<span class="fav-mark" title="已收藏">${icon('heartFill')}</span>`))
+    }
     const set = (on) => {
       if (on) selected.add(a.id)
       else selected.delete(a.id)
@@ -1094,6 +1117,17 @@ function pageLocal(kind, manage = false, note = '') {
     if (!n || !confirm(ask)) return
     store.removeMany(kind, selected)
     pageLocal(kind, list().length > 0, `已${verb} ${n} 部`)
+  }
+  const favBtn = bar.querySelector('.fav')
+  if (favBtn) {
+    favBtn.onclick = () => {
+      const pick = list().map((x) => (kind === 'history' ? x.anime : x)).filter((a) => selected.has(a.id))
+      const added = store.addFavMany(pick)
+      const had = pick.length - added
+      pageLocal(kind, true, added
+        ? `已加入收藏 ${added} 部${had ? `（${had} 部原本就在收藏）` : ''}`
+        : '選的作品都已經在收藏裡')
+    }
   }
   bar.querySelector('.done').onclick = () => pageLocal(kind)
   draw()

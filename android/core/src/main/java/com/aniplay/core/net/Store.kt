@@ -116,7 +116,18 @@ object Store {
         changed("history")
     }
 
-    // ---------- 批量移除（收藏／待看／觀看紀錄的「多選」） ----------
+    // ---------- 批量管理（收藏／待看／觀看紀錄的「多選」） ----------
+
+    /** 一次加很多部到收藏（從待看、觀看紀錄），已經收藏的略過；回傳實際加了幾部 */
+    fun addFavorites(list: List<Anime>): Int {
+        val have = favorites.map { it.id }.toMutableSet()
+        val add = list.filter { have.add(it.id) }
+        if (add.isEmpty()) return 0
+        favorites.addAll(0, add)
+        sp.edit().putString("favorites", saveAnimes(favorites)).apply()
+        changed("favorites")
+        return add.size
+    }
 
     fun removeFavorites(ids: Set<Int>) {
         if (!favorites.removeAll { it.id in ids }) return

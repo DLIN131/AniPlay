@@ -428,6 +428,20 @@ fun MineScreen() {
                 TextButton(onClick = {
                     if (selected.size == ids.size) selected.clear() else { selected.clear(); selected.addAll(ids) }
                 }) { Text(if (selected.size == ids.size && ids.isNotEmpty()) "全部取消" else "全選", color = Gray) }
+                // 待看、觀看紀錄：把選的加到收藏
+                if (page != 0) {
+                    TextButton(onClick = {
+                        val set = selected.toSet()
+                        val pick = if (page == 1) Store.watchLater.filter { it.id in set } else Store.history.filter { it.anime.id in set }.map { it.anime }
+                        val added = Store.addFavorites(pick)
+                        selected.clear()
+                        Toast.makeText(
+                            context,
+                            if (added == 0) "選的作品都已經在收藏裡" else "已加入收藏 $added 部" + if (pick.size > added) "（${pick.size - added} 部原本就在收藏）" else "",
+                            Toast.LENGTH_SHORT,
+                        ).show()
+                    }, enabled = selected.isNotEmpty()) { Text("收藏", color = if (selected.isNotEmpty()) Accent else Gray.copy(alpha = 0.5f)) }
+                }
                 TextButton(onClick = { confirmRemove = true }, enabled = selected.isNotEmpty()) {
                     Text(verb, color = if (selected.isNotEmpty()) Color(0xFFFF6B6B) else Gray.copy(alpha = 0.5f))
                 }
@@ -504,6 +518,7 @@ fun MineScreen() {
                             toggle()
                         },
                         selected = if (selecting) a.id in selected else null,
+                        favMark = selecting && page != 0 && Store.isFavorite(a.id),
                     )
                 }
             }
