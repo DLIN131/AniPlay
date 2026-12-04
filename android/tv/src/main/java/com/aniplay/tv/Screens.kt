@@ -59,7 +59,10 @@ import com.aniplay.core.ui.WeekViewModel
 fun HomeScreen() {
     val nav = LocalNav.current
     val vm: HomeViewModel = viewModel()
-    LaunchedEffect(Unit) { if (vm.rows.isEmpty()) vm.load() }
+    LaunchedEffect(Unit) {
+        if (vm.rows.isEmpty()) vm.load()
+        vm.checkNewEpisodes()
+    }
 
     val err = vm.error
     when {
@@ -72,7 +75,7 @@ fun HomeScreen() {
             if (later.isNotEmpty()) {
                 item(key = "later") { AnimeRow("待看清單", later, onClick = nav.openAnime) }
             }
-            // 最後一集已經看完的、自己移除的不顯示
+            // 最後一集已經看完的、自己移除的不顯示；看完的連載出了新集排最前面
             val cont = Store.continueList().take(15)
             if (cont.isNotEmpty()) {
                 item(key = "continue") {
@@ -81,7 +84,7 @@ fun HomeScreen() {
                         "繼續觀看（長按 OK 可移除）",
                         cont.map { it.anime.copy(remarks = "") },
                         onClick = nav.openAnime,
-                        subtitles = cont.associate { it.anime.id to "看到第 ${it.episodeName} 集" },
+                        subtitles = cont.associate { it.anime.id to Store.continueLabel(it) },
                         onLongClick = { removing = it },
                     )
                     removing?.let { a ->
@@ -252,7 +255,7 @@ fun LocalListScreen(kind: LocalList) {
     val list: List<Pair<com.aniplay.core.net.Anime, String?>> = when (kind) {
         LocalList.Favorites -> Store.favorites.map { it to null }
         LocalList.WatchLater -> Store.watchLater.map { it to null }
-        LocalList.History -> Store.history.map { it.anime.copy(remarks = "") to if (it.finished) "已看完" else "看到第 ${it.episodeName} 集" }
+        LocalList.History -> Store.history.map { it.anime.copy(remarks = "") to Store.historyLabel(it) }
     }
     // 多選：按「批量管理」或長按 OK 進入，按 OK 勾選，一次移除。移除要按兩次確認
     var selecting by remember { mutableStateOf(false) }

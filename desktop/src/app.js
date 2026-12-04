@@ -10,19 +10,59 @@ const ORDERS = [['pubdate', '最新'], ['hits', '總熱度'], ['hits_week', '本
 const WEEK = ['一', '二', '三', '四', '五', '六', '日']
 const PAGE = 36
 
-async function api(path, params = {}) {
+// 網站偶爾回 HTML 的 System Error、5xx 或連線中斷，通常馬上重試就好；每次重試前等這麼久
+const RETRY_DELAYS = [600, 1500]
+// 短時間內同樣的請求直接用上次的回應（回首頁、來回切換作品頁、相關作品不用重抓）
+const API_TTL = 3 * 60 * 1000
+const API_CACHE_MAX = 200
+const apiCache = new Map() // 網址 → { at, p: Promise<info> }
+
+const sleep = (ms) => new Promise((r) => setTimeout(r, ms))
+
+/** 回傳 code === 1 的 info；暫時性錯誤自動重試，code !== 1（伺服器明確回的錯誤）不重試 */
+async function fetchInfo(url) {
+  for (let attempt = 0; ; attempt++) {
+    let err
+    try {
+      let res
+      try {
+        res = await fetch(url, { headers: { Accept: 'application/json' } })
+      } catch {
+        throw Object.assign(new Error('網路錯誤，請檢查連線'), { retry: navigator.onLine !== false })
+      }
+      if (!res.ok) throw Object.assign(new Error(`伺服器錯誤（HTTP ${res.status}）`), { retry: res.status >= 500 || res.status === 429 })
+      let json
+      try { json = JSON.parse(await res.text()) } catch { throw Object.assign(new Error('伺服器回應格式錯誤'), { retry: true }) }
+      if (json.code !== 1) throw new Error(json.msg || '載入失敗')
+      return json.info
+    } catch (e) {
+      err = e
+    }
+    if (!err.retry || attempt >= RETRY_DELAYS.length) throw err
+    await sleep(RETRY_DELAYS[attempt])
+  }
+}
+
+/** opts.fresh：不用快取，一定重新向伺服器要（例如檢查追番有沒有新集）；結果一樣會放進快取 */
+async function api(path, params = {}, opts = {}) {
   const url = new URL(BASE + path)
   for (const [k, v] of Object.entries(params)) if (v !== '' && v != null) url.searchParams.set(k, v)
-  let res
-  try {
-    res = await fetch(url, { headers: { Accept: 'application/json' } })
-  } catch {
-    throw new Error('網路錯誤，請檢查連線')
+  const key = url.href
+  const hit = apiCache.get(key)
+  let p
+  if (!opts.fresh && hit && Date.now() - hit.at < API_TTL) {
+    p = hit.p
+  } else {
+    p = fetchInfo(url)
+    const entry = { at: Date.now(), p }
+    apiCache.delete(key)
+    apiCache.set(key, entry)
+    if (apiCache.size > API_CACHE_MAX) apiCache.delete(apiCache.keys().next().value)
+    // 失敗的不留著，下次重新要
+    p.catch(() => { if (apiCache.get(key) === entry) apiCache.delete(key) })
   }
-  if (!res.ok) throw new Error(`伺服器錯誤（HTTP ${res.status}）`)
-  const json = await res.json().catch(() => { throw new Error('伺服器回應格式錯誤') })
-  if (json.code !== 1) throw new Error(json.msg || '載入失敗')
-  return json.info
+  // 每次給一份複本：呼叫端改了也不會影響快取裡的
+  return structuredClone(await p)
 }
 
 function img(p) {
@@ -89,10 +129,9 @@ function parseSources(from, urls) {
 const stripHtml = (s) => (s || '').replace(/<br\s*\/?>/gi, '\n').replace(/<[^>]+>/g, '')
   .replace(/&nbsp;/g, ' ').replace(/&amp;/g, '&').replace(/&lt;/g, '<').replace(/&gt;/g, '>').replace(/&quot;/g, '"').trim()
 
-const detailCache = new Map()
-async function detail(id) {
-  if (detailCache.has(id)) return detailCache.get(id)
-  const o = await api('Vod/get_detail', { vod_id: id })
+// 快取在 api()（3 分鐘）：以前這裡永久快取，程式開著幾天，作品頁的集數、時間表的停更判斷都不會更新
+async function detail(id, opts = {}) {
+  const o = await api('Vod/get_detail', { vod_id: id }, opts)
   const d = {
     anime: anime(o),
     sub: str(o.vod_sub),
@@ -109,7 +148,6 @@ async function detail(id) {
     // 網站維護的同系列作品 id（含自己），可能有已下架的
     relIds: String(o.vod_rel_vod || '').split(',').map(Number).filter((n) => n > 0),
   }
-  detailCache.set(id, d)
   return d
 }
 
@@ -448,6 +486,38 @@ const store = {
     x.dismissed = true
     this.set('history', h)
   },
+  // ---------- 追番：看完的連載後來出了新集 ----------
+  // kv 'new_eps'：{ [作品 id]: { s: 線路, n: 那條線路目前的集數, last: 最新一集名稱 } }。只存本機、不同步（每台各自檢查）
+  latest() { return this.get('new_eps', {}) },
+  /** 看完的作品後來又出了幾集（沒看完、移除了、換了線路都算 0） */
+  newEpisodes(x, latest = this.latest()) {
+    if (!x.finished || x.dismissed) return 0
+    const l = latest[x.anime.id]
+    if (!l || l.s !== x.source) return 0
+    return Math.max(0, l.n - (x.episode + 1))
+  },
+  /** 首頁「繼續觀看」：看完的連載出了新集排最前面，接著是還沒看完的 */
+  continueList() {
+    const h = this.history(), latest = this.latest()
+    return [...h.filter((x) => this.newEpisodes(x, latest) > 0), ...h.filter((x) => !x.finished && !x.dismissed)]
+  },
+  /** 用最新的作品資料更新集數（追番檢查、打開作品頁時）；回傳有沒有變 */
+  noteEpisodes(d) {
+    const id = Number(d.anime.id)
+    const hist = this.history()
+    const x = hist.find((h) => Number(h.anime.id) === id)
+    const eps = x && d.sources[x.source]?.episodes
+    const value = eps && eps.length > x.episode + 1 ? { s: x.source, n: eps.length, last: eps[eps.length - 1].name } : null
+    const latest = this.latest()
+    if (JSON.stringify(latest[id] ?? null) === JSON.stringify(value)) return false
+    if (value) latest[id] = value
+    else delete latest[id]
+    // 被擠出觀看紀錄的作品順便清掉
+    const ids = new Set(hist.map((h) => String(h.anime.id)))
+    for (const k of Object.keys(latest)) if (!ids.has(k)) delete latest[k]
+    this.set('new_eps', latest)
+    return true
+  },
   /** 一次加很多部到收藏（從待看、觀看紀錄的批量管理），已經收藏的略過；回傳實際加了幾部 */
   addFavMany(list) {
     const f = this.favorites()
@@ -545,7 +615,7 @@ function card(a, sub, opts = {}) {
   const badge = a.remarks ? `<div class="badge">${esc(a.remarks)}</div>` : ''
   const progress = opts.progress > 0 ? `<div class="progress"><i style="width:${Math.min(100, opts.progress * 100).toFixed(1)}%"></i></div>` : ''
   const status = opts.status ? `<span class="status ${opts.status.cls}">${esc(opts.status.text)}</span>` : ''
-  const el = h(`<div class="card${opts.status?.cls === 'st-paused' ? ' paused' : ''}">
+  const el = h(`<div class="card${opts.status?.cls === 'st-paused' ? ' paused' : ''}${opts.status?.cls === 'st-new' ? ' has-new' : ''}">
     <div class="cover"><img loading="lazy" src="${esc(a.cover)}" alt="">${badge}${progress}${status}${score}</div>
     <div class="name">${esc(a.name)}</div>
     ${sub ? `<div class="sub">${esc(sub)}</div>` : ''}
@@ -562,6 +632,8 @@ function card(a, sub, opts = {}) {
 /** 觀看紀錄的一筆 → 「第 03 集 12:34 / 23:40」和進度（0～1） */
 function watchInfo(x) {
   const p = store.posInfo(x.anime.id, x.source, x.episode)
+  const n = store.newEpisodes(x)
+  if (n > 0) return { text: `已看完・有 ${n} 集新的`, progress: 0 }
   if (x.finished) return { text: '已看完', progress: 0 }
   let text = `第 ${x.episodeName} 集`
   if (p.sec > 0) text += ` ${fmt(p.sec)}${p.dur ? ` / ${fmt(p.dur)}` : ''}`
@@ -749,27 +821,43 @@ async function pageHome() {
       later.forEach((x) => row.appendChild(card(x)))
       view.append(head, row)
     }
-    // 最後一集已經看完的、自己移除的不顯示
-    const hist = store.history().filter((x) => !x.finished && !x.dismissed).slice(0, 18)
-    if (hist.length) {
+    // 最後一集已經看完的、自己移除的不顯示；看完的連載出了新集排最前面。
+    // 追番檢查（30 分鐘一次）查到新集時只重畫這一排
+    const contSlot = h('<div style="display:contents"></div>')
+    const drawContinue = () => {
+      contSlot.innerHTML = ''
+      const latest = store.latest()
+      const hist = store.continueList().slice(0, 18)
+      if (!hist.length) return
       const head = h('<h2>繼續觀看</h2>')
       const row = h('<div class="row"></div>')
-      // 點了直接從上次的位置繼續播；✕ 從這裡移除
+      // 點了直接從上次的位置繼續播（有新集就播下一集）；✕ 從這裡移除
       hist.forEach((x) => {
+        const n = store.newEpisodes(x, latest)
         const w = watchInfo(x)
-        const c = card({ ...x.anime, remarks: '' }, w.text, {
-          progress: w.progress,
-          href: `#/play/${x.anime.id}/${x.source}/${x.episode}`,
-          onRemove: () => {
-            store.setDismissed(x.anime.id)
-            c.remove()
-            if (!row.children.length) { head.remove(); row.remove() }
-          },
-        })
+        const onRemove = () => {
+          store.setDismissed(x.anime.id)
+          c.remove()
+          if (!row.children.length) { head.remove(); row.remove() }
+        }
+        const c = n > 0
+          ? card({ ...x.anime, remarks: '' }, `更新到第 ${latest[x.anime.id].last} 集`, {
+            status: { cls: 'st-new', text: `${n} 集新的` },
+            href: `#/play/${x.anime.id}/${x.source}/${x.episode + 1}`,
+            onRemove,
+          })
+          : card({ ...x.anime, remarks: '' }, w.text, {
+            progress: w.progress,
+            href: `#/play/${x.anime.id}/${x.source}/${x.episode}`,
+            onRemove,
+          })
         row.appendChild(c)
       })
-      view.append(head, row)
+      contSlot.append(head, row)
     }
+    drawContinue()
+    view.appendChild(contSlot)
+    checkNewEpisodes().then((changed) => { if (changed && route.token === token) drawContinue() }).catch(() => {})
     for (const [title, q, items] of rows) {
       if (!items.length) continue
       const head = h(`<h2>${esc(title)}<span class="more">更多 ›</span></h2>`)
@@ -902,6 +990,36 @@ async function related(id, d) {
   const r = { tv: group('tv'), ova: group('ova'), movie: group('movie') }
   relatedCache.set(id, r)
   return r
+}
+
+// ---------- 追番有新集 ----------
+// 觀看紀錄裡「看完最後一集」的連載，網站之後出了新集，就回到首頁「繼續觀看」最前面並標「N 集新的」。
+// 要查的：看完的、沒被移除的，而且在本季時間表上，或當時的角標是「更新至…」（連載中）；
+// 最多查最近 30 部、同時 4 個請求，重新抓作品資料比對那條線路的集數。30 分鐘內查過就不再查
+const NEW_EPS_INTERVAL = 30 * 60 * 1000
+const NEW_EPS_MAX = 30
+let newEpsAt = 0
+let newEpsRunning = null
+
+/** 回傳有沒有查到變化（要不要重畫） */
+function checkNewEpisodes(force = false) {
+  if (newEpsRunning) return newEpsRunning
+  if (!force && Date.now() - newEpsAt < NEW_EPS_INTERVAL) return Promise.resolve(false)
+  newEpsRunning = (async () => {
+    const days = await api('App2/weekList', {}, { fresh: true }).catch(() => [])
+    const airing = new Set((days || []).flatMap((d) => (d.video || []).map((v) => Number(v.vod_id))))
+    const cands = store.history()
+      .filter((x) => x.finished && !x.dismissed && (airing.has(Number(x.anime.id)) || /更新/.test(x.anime.remarks || '')))
+      .slice(0, NEW_EPS_MAX)
+    let changed = false
+    await pool(cands, 4, async (x) => {
+      const d = await detail(x.anime.id, { fresh: true })
+      if (store.noteEpisodes(d)) changed = true
+    })
+    newEpsAt = Date.now()
+    return changed
+  })().finally(() => { newEpsRunning = null })
+  return newEpsRunning
 }
 
 async function pageWeek() {
@@ -1146,6 +1264,8 @@ async function pageDetail(id) {
     return
   }
   if (route.token !== token) return
+  // 順便更新追番集數：首頁「繼續觀看」的新集提示跟作品頁一致
+  store.noteEpisodes(d)
   const a = d.anime
   const last = store.last(id)
   let source = last && last.source < d.sources.length ? last.source : 0
@@ -1181,9 +1301,13 @@ async function pageDetail(id) {
   const draw = () => {
     actions.innerHTML = ''
     if (d.sources.length) {
-      const resume = last && last.source === source && last.episode < d.sources[source].episodes.length ? last : null
-      const play = h(`<button class="primary">${icon('play')}${resume ? `繼續看第 ${esc(resume.episodeName)} 集` : '開始播放'}</button>`)
-      play.onclick = () => go(`#/play/${id}/${source}/${resume ? resume.episode : 0}`)
+      const list = d.sources[source].episodes
+      const resume = last && last.source === source && last.episode < list.length ? last : null
+      // 看完的連載出了新集：直接播下一集
+      const next = resume && resume.finished && resume.episode + 1 < list.length ? resume.episode + 1 : null
+      const label = next != null ? `看新的一集：第 ${esc(list[next].name)} 集` : resume ? `繼續看第 ${esc(resume.episodeName)} 集` : '開始播放'
+      const play = h(`<button class="primary">${icon('play')}${label}</button>`)
+      play.onclick = () => go(`#/play/${id}/${source}/${next ?? (resume ? resume.episode : 0)}`)
       actions.appendChild(play)
     }
     const fav = h(`<button class="${store.isFav(id) ? 'is-on' : ''}">${store.isFav(id) ? `${icon('heartFill')}已收藏` : `${icon('heart')}收藏`}</button>`)
@@ -1262,6 +1386,11 @@ async function pagePlay(id, source, ep) {
         <video autoplay disablepictureinpicture></video>
         <canvas class="danmaku"></canvas>
         <div class="toast" style="opacity:0"></div>
+        <div class="play-error" hidden><div class="box">
+          <b>播放失敗</b><p class="why muted"></p>
+          <p>可以再試一次；一直失敗的話，可能是這條線路有問題，換另一條線路試試。</p>
+          <div class="actions"></div>
+        </div></div>
         <div class="ctrl">
           <div class="ctrl-top"><button class="back-in" title="返回" aria-label="返回">${icon('back')}</button><span class="ctrl-title">${esc(a.name)}${multi ? `　第 ${esc(e.name)} 集` : ''}</span></div>
           <div class="ctrl-click"></div>
@@ -1344,23 +1473,87 @@ async function pagePlay(id, source, ep) {
 
   // ---------- 播放：mp4 直接播，m3u8 用 hls.js（Chromium 不支援 HLS） ----------
   let hls = null
+  let left = false // 已經離開這一頁（cleanup 之後不再重連）
   const start = store.pos(id, source, ep)
-  if (!/\.m3u8(\?|$)/i.test(e.url)) {
-    video.src = e.url
-  } else if (window.Hls && Hls.isSupported()) {
+  const useHls = /\.m3u8(\?|$)/i.test(e.url) && window.Hls && Hls.isSupported()
+  const startHls = (at) => {
+    if (hls) hls.destroy()
     // 往前最多預載 60 秒；已經播過的只留 90 秒在記憶體（hls.js 預設是全部留著，長片會越看越吃記憶體）
-    hls = new Hls({ maxBufferLength: 60, backBufferLength: 90 })
+    hls = new Hls({ maxBufferLength: 60, backBufferLength: 90, startPosition: at > 0 ? at : -1 })
     hls.loadSource(e.url)
     hls.attachMedia(video)
     hls.on(Hls.Events.ERROR, (_, data) => {
-      if (!data.fatal) return
-      if (data.type === Hls.ErrorTypes.NETWORK_ERROR) { showToast('網路錯誤，重新連線中…'); hls.startLoad() }
-      else if (data.type === Hls.ErrorTypes.MEDIA_ERROR) hls.recoverMediaError()
-      else showToast('播放失敗')
+      if (!data.fatal || left) return
+      if (data.type === Hls.ErrorTypes.MEDIA_ERROR) {
+        // 解碼出錯：先原地修復，第二次再換音訊解碼方式修復，還是不行才算失敗
+        mediaFixes++
+        if (mediaFixes === 1) hls.recoverMediaError()
+        else if (mediaFixes === 2) { hls.swapAudioCodec(); hls.recoverMediaError() }
+        else showFail(`影片解碼失敗（${data.details}）`)
+      } else {
+        retryLater(data.type === Hls.ErrorTypes.NETWORK_ERROR ? `網路錯誤（${data.details}）` : `播放錯誤（${data.details}）`)
+      }
     })
-  } else {
-    video.src = e.url
   }
+  if (useHls) startHls(0)
+  else video.src = e.url
+
+  // ---------- 播放失敗：先自動重連幾次（每次多等一點），還是不行就讓使用者選重試或換線路 ----------
+  const MAX_RETRIES = 3
+  let retries = 0, retryTimer = 0, mediaFixes = 0
+  const failBox = $('.play-error')
+  function reconnect(at) {
+    failBox.hidden = true
+    // 重新載入影片會把倍速重設成 1，接好之後設回來
+    const rate = video.playbackRate
+    video.addEventListener('loadedmetadata', () => {
+      video.playbackRate = rate
+      if (!useHls && at > 0) video.currentTime = at
+      video.play().catch(() => {})
+    }, { once: true })
+    if (useHls) startHls(at)
+    else { video.src = e.url; video.load() }
+  }
+  function retryLater(reason) {
+    if (left) return
+    if (retries >= MAX_RETRIES) { showFail(reason); return }
+    retries++
+    showToast(`連線中斷，重新連線中（${retries}/${MAX_RETRIES}）…`)
+    const at = video.currentTime || start
+    clearTimeout(retryTimer)
+    retryTimer = setTimeout(() => { if (!left) reconnect(at) }, 1500 * retries)
+  }
+  function showFail(reason) {
+    if (left) return
+    clearTimeout(retryTimer)
+    failBox.querySelector('.why').textContent = reason
+    const actions = failBox.querySelector('.actions')
+    actions.innerHTML = ''
+    const retry = h('<button class="primary">重試</button>')
+    retry.onclick = () => { retries = 0; mediaFixes = 0; reconnect(video.currentTime || start) }
+    actions.appendChild(retry)
+    // 其他線路有這一集就直接換過去（同一集）
+    d.sources.forEach((s2, i) => {
+      if (i === source || !s2.episodes[ep]) return
+      const b = h(`<button>改看「${esc(s2.name)}」</button>`)
+      b.onclick = () => goReplace(`#/play/${id}/${i}/${ep}`)
+      actions.appendChild(b)
+    })
+    const back = h('<button>返回</button>')
+    back.onclick = () => { if (document.fullscreenElement) document.exitFullscreen(); goBack(`#/detail/${id}`) }
+    actions.appendChild(back)
+    failBox.hidden = false
+    showCtrl()
+  }
+  // mp4：video 自己的錯誤（hls.js 播的錯誤走上面的 hls 事件）
+  video.addEventListener('error', () => {
+    if (useHls || left || !video.error) return
+    const code = video.error.code
+    if (code === 1) return // 使用者中斷
+    if (code === 3) showFail('影片解碼失敗')
+    else retryLater(code === 2 ? '網路錯誤' : '影片載入失敗')
+  })
+  video.addEventListener('playing', () => { retries = 0; mediaFixes = 0; failBox.hidden = true })
   const savedSpeed = Number(kv.getItem('speed')) || 1
   video.volume = Math.min(1, Math.max(0, Number(kv.getItem('volume') ?? 1)))
   video.addEventListener('loadedmetadata', () => {
@@ -1596,6 +1789,8 @@ async function pagePlay(id, source, ep) {
   document.addEventListener('keydown', onKey)
 
   route.cleanup = () => {
+    left = true
+    clearTimeout(retryTimer)
     save()
     clearInterval(timer)
     clearTimeout(hideTimer)

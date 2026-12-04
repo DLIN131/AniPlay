@@ -117,7 +117,10 @@ fun TopTitle(title: String, onBack: (() -> Unit)? = null, actions: @Composable (
 fun HomeScreen() {
     val nav = LocalNav.current
     val vm: HomeViewModel = viewModel()
-    LaunchedEffect(Unit) { if (vm.rows.isEmpty()) vm.load() }
+    LaunchedEffect(Unit) {
+        if (vm.rows.isEmpty()) vm.load()
+        vm.checkNewEpisodes()
+    }
 
     Column(Modifier.fillMaxSize()) {
         TopTitle("AniPlay")
@@ -183,14 +186,14 @@ fun HomeScreen() {
                             AnimeRow(laterList, onClick = nav.openAnime)
                         }
                     }
-                    // 最後一集已經看完的、自己移除的不顯示
+                    // 最後一集已經看完的、自己移除的不顯示；看完的連載出了新集排最前面
                     val continueList = Store.continueList().take(12)
                     if (continueList.isNotEmpty()) {
                         item(key = "continue") {
                             var removing by remember { mutableStateOf<Anime?>(null) }
                             SectionTitle("繼續觀看（長按可移除）")
                             AnimeRow(
-                                continueList.map { it.anime.copy(remarks = "看到第 ${it.episodeName} 集") },
+                                continueList.map { it.anime.copy(remarks = Store.continueLabel(it)) },
                                 onClick = nav.openAnime,
                                 onLongClick = { removing = it },
                             )
@@ -486,7 +489,7 @@ fun MineScreen() {
         val list: List<Pair<Anime, String?>> = when (page) {
             0 -> Store.favorites.map { it to null }
             1 -> Store.watchLater.map { it to null }
-            else -> Store.history.map { it.anime.copy(remarks = "") to if (it.finished) "已看完" else "看到第 ${it.episodeName} 集" }
+            else -> Store.history.map { it.anime.copy(remarks = "") to Store.historyLabel(it) }
         }
         if (list.isEmpty()) {
             Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {

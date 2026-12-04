@@ -133,11 +133,22 @@ private fun DetailBody(d: AnimeDetail, related: Related?) {
                     Spacer(Modifier.height(8.dp))
                     Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
                         if (d.sources.isNotEmpty()) {
-                            val resume = last?.takeIf { it.source == source && it.episode < d.sources[source].episodes.size }
+                            val eps = d.sources[source].episodes
+                            val resume = last?.takeIf { it.source == source && it.episode < eps.size }
+                            // 看完的連載出了新集：直接播下一集
+                            val next = resume?.takeIf { it.finished && it.episode + 1 < eps.size }?.let { it.episode + 1 }
                             TvButton(
-                                onClick = { play(source, resume?.episode ?: 0) },
+                                onClick = { play(source, next ?: resume?.episode ?: 0) },
                                 modifier = Modifier.focusRequester(playFocus),
-                            ) { Text(if (resume != null) "▶ 繼續看第 ${resume.episodeName} 集" else "▶ 開始播放") }
+                            ) {
+                                Text(
+                                    when {
+                                        next != null -> "▶ 看新的一集：第 ${eps[next].name} 集"
+                                        resume != null -> "▶ 繼續看第 ${resume.episodeName} 集"
+                                        else -> "▶ 開始播放"
+                                    }
+                                )
+                            }
                         }
                         val fav = Store.isFavorite(a.id)
                         TvButton(

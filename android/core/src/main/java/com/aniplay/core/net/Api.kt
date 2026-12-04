@@ -4,6 +4,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.sync.Semaphore
 import kotlinx.coroutines.sync.withPermit
 import kotlinx.coroutines.withContext
@@ -112,20 +113,64 @@ object Api {
         .readTimeout(30, TimeUnit.SECONDS)
         .build()
 
-    private suspend fun get(path: String, params: Map<String, String> = emptyMap()): Any = withContext(Dispatchers.IO) {
+    /** 網站偶爾回 HTML 的 System Error、5xx 或連線中斷，通常馬上重試就好；每次重試前等這麼久 */
+    private val RETRY_DELAYS = longArrayOf(600, 1_500)
+
+    /** 短時間內同樣的請求直接用上次的回應（回首頁、來回切換作品頁、相關作品不用重抓） */
+    private const val CACHE_TTL_MS = 3 * 60_000L
+    private const val CACHE_MAX = 200
+    private class Cached(val at: Long, val body: String)
+    private val cache = object : LinkedHashMap<String, Cached>(64, 0.75f, true) {
+        override fun removeEldestEntry(eldest: MutableMap.MutableEntry<String, Cached>?) = size > CACHE_MAX
+    }
+
+    /** 可以重試的錯誤（暫時性的） */
+    private class RetryableException(message: String) : java.io.IOException(message)
+
+    /**
+     * @param fresh true＝不用快取，一定重新向伺服器要（例如檢查追番有沒有新集）；結果一樣會放進快取
+     */
+    private suspend fun get(path: String, params: Map<String, String> = emptyMap(), fresh: Boolean = false): Any = withContext(Dispatchers.IO) {
         val url = (BASE + path).toHttpUrl().newBuilder().apply {
             params.forEach { (k, v) -> addQueryParameter(k, v) }
         }.build()
+        val key = url.toString()
+        val hit = if (fresh) null else synchronized(cache) { cache[key] }?.takeIf { System.currentTimeMillis() - it.at < CACHE_TTL_MS }
+        val body = hit?.body ?: fetchWithRetry(url).also { b ->
+            synchronized(cache) { cache[key] = Cached(System.currentTimeMillis(), b) }
+        }
+        // 每次都重新解析：JSONObject 可以被改，不共用同一份
+        val json = JSONObject(body)
+        json.opt("info") ?: JSONObject.NULL
+    }
+
+    /** 回傳確定是 code == 1 的回應內容；暫時性錯誤自動重試 */
+    private suspend fun fetchWithRetry(url: okhttp3.HttpUrl): String {
         val req = Request.Builder().url(url)
             .header("User-Agent", USER_AGENT)
             .header("Accept", "application/json")
             .build()
-        client.newCall(req).execute().use { resp ->
-            val body = resp.body?.string().orEmpty()
-            if (!resp.isSuccessful) throw ApiException("伺服器錯誤（HTTP ${resp.code}）")
-            val json = runCatching { JSONObject(body) }.getOrElse { throw ApiException("伺服器回應格式錯誤") }
-            if (json.optInt("code") != 1) throw ApiException(json.optString("msg").ifEmpty { "載入失敗" })
-            json.opt("info") ?: JSONObject.NULL
+        var attempt = 0
+        while (true) {
+            try {
+                return client.newCall(req).execute().use { resp ->
+                    val body = resp.body?.string().orEmpty()
+                    if (!resp.isSuccessful) {
+                        val msg = "伺服器錯誤（HTTP ${resp.code}）"
+                        throw if (resp.code >= 500 || resp.code == 429) RetryableException(msg) else ApiException(msg)
+                    }
+                    val json = runCatching { JSONObject(body) }.getOrElse { throw RetryableException("伺服器回應格式錯誤") }
+                    // code != 1 是伺服器明確回的錯誤（例如找不到作品），重試也一樣
+                    if (json.optInt("code") != 1) throw ApiException(json.optString("msg").ifEmpty { "載入失敗" })
+                    body
+                }
+            } catch (e: java.io.IOException) {
+                // 沒有網路（查不到網域）就直接告訴使用者，不要白等
+                if (e is java.net.UnknownHostException || attempt >= RETRY_DELAYS.size) {
+                    throw if (e is RetryableException) ApiException(e.message.orEmpty()) else e
+                }
+                delay(RETRY_DELAYS[attempt++])
+            }
         }
     }
 
@@ -180,8 +225,8 @@ object Api {
         return Page(List(rows.length()) { parseAnime(rows.getJSONObject(it)) }, info.optInt("total"))
     }
 
-    suspend fun detail(id: Int): AnimeDetail {
-        val o = get("Vod/get_detail", mapOf("vod_id" to id.toString())) as? JSONObject
+    suspend fun detail(id: Int, fresh: Boolean = false): AnimeDetail {
+        val o = get("Vod/get_detail", mapOf("vod_id" to id.toString()), fresh) as? JSONObject
             ?: throw ApiException("找不到這部作品")
         return AnimeDetail(
             anime = parseAnime(o),
@@ -297,8 +342,8 @@ object Api {
         }
     }
 
-    suspend fun week(): List<WeekDay> {
-        val arr = get("App2/weekList") as? JSONArray ?: return emptyList()
+    suspend fun week(fresh: Boolean = false): List<WeekDay> {
+        val arr = get("App2/weekList", fresh = fresh) as? JSONArray ?: return emptyList()
         return List(arr.length()) { arr.getJSONObject(it) }.map { o ->
             val v = o.optJSONArray("video") ?: JSONArray()
             WeekDay(o.optInt("week"), List(v.length()) { parseAnime(v.getJSONObject(it)) })
