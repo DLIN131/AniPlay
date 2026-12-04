@@ -11,8 +11,10 @@ import com.aniplay.core.net.Anime
 import com.aniplay.core.net.AnimeDetail
 import com.aniplay.core.net.Api
 import com.aniplay.core.net.Banner
+import com.aniplay.core.net.NewEpisodes
 import com.aniplay.core.net.Query
 import com.aniplay.core.net.Related
+import com.aniplay.core.net.Store
 import com.aniplay.core.net.TagOptions
 import com.aniplay.core.net.WeekDay
 import com.aniplay.core.net.friendly
@@ -40,6 +42,11 @@ class HomeViewModel : ViewModel() {
         "高分推薦" to Query(orderby = "score"),
         "人氣經典" to Query(orderby = "hits"),
     )
+
+    /** 看完的連載有沒有出新集（30 分鐘內查過就不查）；首頁每次出現時呼叫 */
+    fun checkNewEpisodes() {
+        viewModelScope.launch { runCatching { NewEpisodes.check() } }
+    }
 
     fun load() {
         if (loading) return
@@ -147,6 +154,8 @@ class DetailViewModel(private val id: Int) : ViewModel() {
             try {
                 val d = Api.detail(id)
                 detail = d
+                // 順便更新追番集數：首頁「繼續觀看」的新集提示跟作品頁一致
+                Store.noteEpisodes(d)
                 if (related == null) launch { related = runCatching { Api.related(d) }.getOrNull() }
             } catch (e: CancellationException) {
                 throw e

@@ -84,10 +84,34 @@
    - 測試 harness 要加 `app.on('window-all-closed', () => {})`，不然關掉最後一個視窗程式就結束，後面的步驟卡住。
    - 要測全螢幕就用 `webPreferences: { offscreen: true }` 的視窗：HTML 全螢幕可以用、視窗不會出現在螢幕上；`executeJavaScript(code, true)` 帶使用者手勢。
 14. **Kotlin 編譯坑（雲端同步時遇到）**：`LinkedHashMap.forEach { (k, v) -> }` 放在 `JSONObject().apply {}` 裡會跟 Java 的 `forEach(BiConsumer)` 撞成 ambiguous → 用 `for ((k, v) in map)`。`object` 裡 `var user by mutableStateOf(...)` 又寫了 `private fun setUser(...)` → JVM 簽章衝突（屬性 setter 也叫 `setUser`），改名 `saveUser`。Git Bash 的 heredoc 內容有時會被當成命令解析失敗（`unexpected EOF while looking for matching '`），改用 Write 工具寫腳本檔，或用不常見的結束標記（`XEOF`）。
+15. **API 快取與「要最新資料」的地方**：`api()`／`Api.get()` 有 3 分鐘快取。需要最新資料的（追番檢查）要傳 `fresh`；以後新增「重新整理」按鈕之類的也要傳，不然 3 分鐘內按了沒用。
 
 ---
 
 ## 3. 改動紀錄（新的在上面）
+
+### v1.0.22（2026-12-04）追番有新集提醒、API 自動重試與快取、播放失敗自動重連、Android 音訊焦點（三版）
+- **追番有新集**：觀看紀錄裡「看完最後一集」（`finished`）的連載，網站之後出了新集，就回到首頁「繼續觀看」**最前面**並標「N 集新的」；作品頁按鈕變成「看新的一集：第 11 集」（直接播 `episode + 1`）；觀看紀錄顯示「已看完・有 N 集新的」。播了新集（`addHistory` 寫新的一筆，沒有 `finished`）就恢復一般的「看到第 X 集」。
+  - 檢查：首頁每次出現時呼叫，**30 分鐘內查過就不查**。候選＝`finished && !dismissed` 而且（在本季時間表 `weekList` 上，或當時的角標含「更新」），最多最近 30 部、同時 4 個請求，`fresh` 重抓作品資料比對**同一條線路**的集數。打開作品頁時也會順便更新（`noteEpisodes`）。
+  - 存法：`new_eps` = `{ 作品 id: { s: 線路, n: 集數, last: 最新一集名稱 } }`，只記「集數 > 看完的那集 + 1」的作品；新集數是用 `n - (episode + 1)` **即時算**的，所以播了新集、再看完、換線路都不用另外清。**只存本機、不同步**（每台各自檢查；同步的 `finished` 從別台來也照樣能算）。被擠出觀看紀錄的作品順便清掉。
+  - 桌面：`store.latest()／newEpisodes(x)／continueList()／noteEpisodes(d)`、`checkNewEpisodes()`（同一時間只跑一個）；首頁「繼續觀看」包在 `display: contents` 的 slot 裡，檢查有變化就只重畫這一排。卡片 `status: { cls: 'st-new' }`（漸層標籤＋粉紅外框 `.card.has-new`），點了直接 `#/play/<id>/<線路>/<episode+1>`。`kv` 的 `new_eps` 不在 `cloud.changed` 的清單裡，不會觸發同步。
+  - Android：`Store.latest`（`mutableStateMapOf`，SharedPreferences `new_eps`）、`LatestEpisodes`、`newEpisodeCount()／continueLabel()／historyLabel()／noteEpisodes()`；`core/net/NewEpisodes.kt`（`check()`，`AtomicBoolean` 防重入）；`HomeViewModel.checkNewEpisodes()` 在手機／電視首頁的 `LaunchedEffect` 呼叫；`DetailViewModel` 載入後 `Store.noteEpisodes(d)`。手機、電視首頁點卡片還是進作品頁（由作品頁的「看新的一集」播）。
+- **API 自動重試**：網站偶爾回 HTML 的 System Error、5xx／429、連線中斷 → 等 0.6 秒、1.5 秒各重試一次。`code != 1`（伺服器明確回的錯誤，例如找不到作品）、HTTP 4xx、Android 的 `UnknownHostException`（沒網路）不重試，直接顯示錯誤。桌面 `fetchInfo()`；Android `Api.fetchWithRetry()`（`RetryableException` 是 `IOException` 子類，最後一次失敗轉成 `ApiException` 給畫面顯示中文）。
+- **API 快取**：同一個網址 **3 分鐘內**直接用上次的回應，最多 200 筆（LRU）；`fresh` 參數（`detail(id, { fresh: true })`／`Api.detail(id, fresh = true)`、`week(fresh = true)`）強制重抓，結果一樣放進快取。桌面快取的是 Promise（同時多個相同請求只打一次），失敗的不留，回傳 `structuredClone`；Android 快取回應字串、每次重新 `JSONObject` 解析（JSONObject 可變，不共用）。
+  - **修了什麼**：桌面以前的 `detailCache` 是**永久**快取，程式開著好幾天，作品頁的集數、時間表的「本週停更」（10 分鐘重查一次，但拿到的是快取）都不會更新——已拿掉，改用 `api()` 的 3 分鐘快取。
+- **播放失敗自動重連**：
+  - 桌面：hls.js 致命錯誤 → 網路／其他錯誤自動重連 3 次（等 1.5、3、4.5 秒，**重建 hls 實例**並用 `startPosition` 接回原本的位置；只 `startLoad()` 在播放清單本身載入失敗時接不回來）；`MEDIA_ERROR` 先 `recoverMediaError()`，第二次 `swapAudioCodec()` 再修，第三次算失敗。mp4 看 `video.error.code`（2 網路、4 載入失敗 → 重連；3 解碼 → 直接失敗）。重新載入會把 `playbackRate` 重設成 1，接上後設回來。開始播放（`playing`）就把重連次數歸零。都失敗 → 影片上疊 `.play-error` 面板（全螢幕也看得到）：重試／「改看『簡體中文』」（其他線路有同一集才顯示，`goReplace` 換過去）／返回。離開播放頁（`left`）後不再重連。
+  - Android：`onPlayerError` 錯誤碼 < 4000（1xxx 一般、2xxx IO、3xxx 解析；4xxx 以後是解碼、音訊、DRM，重試沒用）自動重連 3 次（`seekTo(原位置)` + `prepare()`）；都失敗跳 AlertDialog：重試／返回換線路。播放器只拿到一條線路的集數，所以是回作品頁換。換集、`onDestroy` 取消重連。
+- **Android 音訊焦點**：`ExoPlayer.Builder.setAudioAttributes(USAGE_MEDIA / MOVIE, handleAudioFocus = true)` + `setHandleAudioBecomingNoisy(true)`：來電、其他 App 播音樂時暫停（短暫失去焦點會自己恢復），拔耳機、藍牙斷線時暫停。
+- **測試**：桌面用 devserver + Playwright（Chromium，`--autoplay-policy=no-user-gesture-required`），`page.route` 攔截資料來源 API 和影片網址回假資料（ffmpeg 產生的 6 秒 webm），localStorage 放觀看紀錄（devserver 沒有 `window.appData`，`kv` 退回 localStorage）：
+  1. 第一個 `get_list` 回 HTML → 自動重試，首頁正常，總共 7 次（6 排＋1 次重試）。
+  2. 看完第 10 集、網站有 12 集的作品排在「繼續觀看」第一張、標「2 集新的」「更新到第 12 集」；`new_eps` 正確；沒看完的作品不會被查；觀看紀錄顯示「已看完・有 2 集新的」。
+  3. hash 換頁回首頁：`get_list`、`get_detail` 用快取；30 分鐘內不重查追番。
+  4. 作品頁「看新的一集：第 11 集」→ `#/play/100/0/10` 有在播；播了之後首頁不再標新集、紀錄變「第 11 集」。
+  5. mp4 404：重連提示 1/3～3/3、影片要了 4 次 → 失敗面板「重試／改看『簡體中文』／返回」→ 換線路後正常播放。
+  6. mp4 第一次 503 → 重連一次就接上、沒有失敗面板。
+  7. m3u8 播放清單壞掉 → hls 重連 3 次 → 失敗面板；按重試面板關掉、有重新要播放清單。截圖確認失敗面板和「N 集新的」卡片。
+  - Android：這台沒有 Android SDK（`dl.google.com` 被網路規則擋），靠 `check.yml` 的 CI 編譯；實機沒測過（音訊焦點、重連、新集提醒都要實機確認）。
 
 ### v1.0.21（2026-11-28）待看清單、觀看紀錄可以批量加到收藏（三版）
 - 在待看清單、觀看紀錄的批量管理裡多一個「加到收藏」：選的作品加到收藏最前面（照清單順序），已經收藏的略過，提示「已加入收藏 N 部（M 部原本就在收藏）」／「選的作品都已經在收藏裡」，加完清掉已選、留在管理模式。原本的待看、紀錄不動。

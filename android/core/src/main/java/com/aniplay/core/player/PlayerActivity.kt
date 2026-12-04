@@ -25,6 +25,7 @@ import androidx.core.view.WindowCompat
 import androidx.core.view.WindowInsetsCompat
 import androidx.core.view.WindowInsetsControllerCompat
 import androidx.lifecycle.lifecycleScope
+import androidx.media3.common.AudioAttributes
 import androidx.media3.common.C
 import androidx.media3.common.MediaItem
 import androidx.media3.common.MimeTypes
@@ -73,6 +74,8 @@ class PlayerActivity : ComponentActivity() {
         private const val AUTO_REPEAT_GAP_MS = 200L
         private const val OVERLAY_TIMEOUT_MS = 4_000L
         private const val ACCENT = 0xFFFF6B9A.toInt()
+        /** 播放失敗時自動重連的次數（每次多等一點） */
+        private const val MAX_RETRIES = 3
 
         fun start(context: Context, anime: Anime, source: Int, names: List<String>, urls: List<String>, episode: Int) {
             context.startActivity(
@@ -121,6 +124,10 @@ class PlayerActivity : ComponentActivity() {
     private var lastOkUp = 0L
     private var boostRelease: Job? = null
 
+    private var retries = 0
+    private var retryJob: Job? = null
+    private var errorDialog: AlertDialog? = null
+
     private val mediaSourceFactory by lazy {
         val http = OkHttpDataSource.Factory(Api.client).setUserAgent(Api.USER_AGENT)
         DefaultMediaSourceFactory(this).setDataSourceFactory(http)
@@ -128,6 +135,7 @@ class PlayerActivity : ComponentActivity() {
 
     private val listener = object : Player.Listener {
         override fun onIsPlayingChanged(isPlaying: Boolean) {
+            if (isPlaying) retries = 0
             if (!isPlaying) showOverlay() else updateOverlay()
         }
 
@@ -148,8 +156,22 @@ class PlayerActivity : ComponentActivity() {
         }
 
         override fun onPlayerError(error: PlaybackException) {
-            showHint("播放失敗：${error.errorCodeName}", long = true)
+            // 網路、逾時、伺服器暫時回錯（1xxx～3xxx）先自動重連；解碼錯誤之類重連也沒用
+            if (error.errorCode < 4000 && retries < MAX_RETRIES) {
+                retries++
+                showHint("連線中斷，重新連線中（$retries/$MAX_RETRIES）…", long = true)
+                val pos = player.currentPosition
+                retryJob?.cancel()
+                retryJob = lifecycleScope.launch {
+                    delay(1_500L * retries)
+                    player.seekTo(pos)
+                    player.prepare()
+                    player.playWhenReady = true
+                }
+                return
+            }
             showOverlay()
+            showPlayError(error)
         }
     }
 
@@ -177,7 +199,16 @@ class PlayerActivity : ComponentActivity() {
             return
         }
 
-        player = ExoPlayer.Builder(this).setMediaSourceFactory(mediaSourceFactory).build()
+        // 音訊焦點：來電、其他 App 播音樂時自動暫停；拔耳機、藍牙斷線時暫停（不會突然從喇叭放出來）
+        val audio = AudioAttributes.Builder()
+            .setUsage(C.USAGE_MEDIA)
+            .setContentType(C.AUDIO_CONTENT_TYPE_MOVIE)
+            .build()
+        player = ExoPlayer.Builder(this)
+            .setMediaSourceFactory(mediaSourceFactory)
+            .setAudioAttributes(audio, /* handleAudioFocus = */ true)
+            .setHandleAudioBecomingNoisy(true)
+            .build()
             .also { it.addListener(listener) }
 
         val playerView = PlayerView(this).apply {
@@ -367,8 +398,29 @@ class PlayerActivity : ComponentActivity() {
 
     private fun positionFor(ep: Int) = Store.position(anime.id, source, ep)
 
+    /** 自動重連都失敗：讓使用者選擇再試一次，或回作品頁換另一條線路 */
+    private fun showPlayError(error: PlaybackException) {
+        if (isFinishing || errorDialog?.isShowing == true) return
+        errorDialog = dialog()
+            .setTitle("播放失敗")
+            .setMessage(
+                "這一集暫時播不出來（${error.errorCodeName}）。\n\n" +
+                    "可以再試一次；如果一直失敗，可能是這條線路有問題，回到作品頁換另一條線路（繁體／簡體）試試。"
+            )
+            .setPositiveButton("重試") { _, _ ->
+                retries = 0
+                player.prepare()
+                player.playWhenReady = true
+            }
+            .setNegativeButton("返回換線路") { _, _ -> finish() }
+            .show()
+    }
+
     private fun playEpisode(ep: Int, positionMs: Long) {
         if (::player.isInitialized && ep != episode) saveProgress()
+        retryJob?.cancel()
+        retries = 0
+        errorDialog?.dismiss()
         episode = ep
         ended = false
         val name = names.getOrElse(ep) { "${ep + 1}" }
@@ -780,6 +832,8 @@ class PlayerActivity : ComponentActivity() {
     override fun onDestroy() {
         super.onDestroy()
         danmakuJob?.cancel()
+        retryJob?.cancel()
+        errorDialog?.dismiss()
         if (::player.isInitialized) player.release()
     }
 }

@@ -312,6 +312,13 @@ button:disabled { opacity: 0.45; cursor: default; }
 :root:fullscreen .video-wrap { position: fixed; inset: 0; z-index: 901; border-radius: 0; aspect-ratio: auto; width: 100%; height: 100%; box-shadow: none; }
 .video-wrap canvas.danmaku { position: absolute; inset: 0; width: 100%; height: 100%; pointer-events: none; }
 .video-wrap .toast { z-index: 3; }
+/* 自動重連都失敗：疊在影片上（全螢幕時也看得到），可以重試、換線路、返回 */
+.play-error { position: absolute; inset: 0; z-index: 4; display: grid; place-items: center; background: rgba(4, 4, 8, 0.72); backdrop-filter: blur(4px); cursor: default; }
+.play-error[hidden] { display: none; }
+.play-error .box { max-width: 460px; padding: 22px 26px; text-align: center; background: var(--surface-2); border: 1px solid var(--line-strong); border-radius: 16px; box-shadow: var(--shadow-2); }
+.play-error b { font-size: 18px; }
+.play-error p { margin: 8px 0; font-size: 14px; line-height: 1.6; }
+.play-error .actions { display: flex; flex-wrap: wrap; justify-content: center; gap: 10px; margin-top: 16px; }
 
 /* 疊在影片上的控制列；滑鼠不動又在播放時隱藏 */
 .video-wrap { cursor: none; }
@@ -420,6 +427,9 @@ button:disabled { opacity: 0.45; cursor: default; }
 .card .st-updated { background: #26a65b; }
 .card .st-waiting { background: rgba(10, 10, 16, 0.75); color: var(--warn); }
 .card .st-end, .card .st-upcoming { background: rgba(10, 10, 16, 0.75); color: var(--gray); }
+/* 追番：看完的連載出了新集 */
+.card .st-new { background: var(--accent-grad); color: #fff; box-shadow: 0 2px 10px rgba(255, 107, 154, 0.4); }
+.card.has-new .cover { box-shadow: var(--shadow-1), 0 0 0 2px var(--accent); }
 .card.paused .cover { box-shadow: var(--shadow-1), 0 0 0 2px var(--danger); }
 .card.paused .name { color: #ff9a9e; }
 .week-summary { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin: 4px 0 14px; font-size: 13px; color: var(--gray); }

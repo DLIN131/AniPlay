@@ -3,6 +3,7 @@ package com.aniplay.core.net
 import android.content.Context
 import android.content.SharedPreferences
 import androidx.compose.runtime.mutableStateListOf
+import androidx.compose.runtime.mutableStateMapOf
 import org.json.JSONArray
 import org.json.JSONObject
 
@@ -19,6 +20,9 @@ data class HistoryItem(
     val dismissed: Boolean = false,
 )
 
+/** 追番：某部作品某條線路目前有幾集、最新一集叫什麼（檢查方式見 NewEpisodes） */
+data class LatestEpisodes(val source: Int, val count: Int, val lastName: String)
+
 /** 本機的收藏、待看清單、觀看紀錄、播放進度（不登入網站帳號，全部存在裝置上） */
 object Store {
     private const val MAX_HISTORY = 300
@@ -29,6 +33,8 @@ object Store {
     val watchLater = mutableStateListOf<Anime>()
     val history = mutableStateListOf<HistoryItem>()
     val searchWords = mutableStateListOf<String>()
+    /** 看完的連載後來出了新集：作品 id → 目前集數。只存本機、不同步（每台各自檢查） */
+    val latest = mutableStateMapOf<Int, LatestEpisodes>()
 
     /** 收藏、待看、紀錄、進度有變時通知雲端同步（key：favorites / watch_later / history / pos_…） */
     var onChange: ((String) -> Unit)? = null
@@ -41,6 +47,7 @@ object Store {
         watchLater.addAll(loadAnimes(sp.getString("watch_later", "[]")!!))
         history.addAll(loadHistory())
         searchWords.addAll(sp.getString("search_words", "").orEmpty().split('\n').filter { it.isNotBlank() })
+        latest.putAll(loadLatest())
     }
 
     // ---------- 搜尋紀錄 ----------
@@ -107,8 +114,65 @@ object Store {
         changed("history")
     }
 
-    /** 首頁「繼續觀看」要顯示的 */
-    fun continueList() = history.filter { !it.finished && !it.dismissed }
+    /**
+     * 首頁「繼續觀看」要顯示的：看完的連載出了新集排最前面，接著是還沒看完的。
+     * 看完最後一集（finished）、自己移除（dismissed）的不顯示
+     */
+    fun continueList() = history.filter { newEpisodeCount(it) > 0 } + history.filter { !it.finished && !it.dismissed }
+
+    // ---------- 追番新集 ----------
+
+    /** 看完的作品後來又出了幾集（沒看完、移除了、換了線路都算 0） */
+    fun newEpisodeCount(h: HistoryItem): Int {
+        if (!h.finished || h.dismissed) return 0
+        val l = latest[h.anime.id] ?: return 0
+        if (l.source != h.source) return 0
+        return (l.count - (h.episode + 1)).coerceAtLeast(0)
+    }
+
+    /** 首頁「繼續觀看」卡片的文字：「有 2 集新的」或「看到第 03 集」 */
+    fun continueLabel(h: HistoryItem): String {
+        val n = newEpisodeCount(h)
+        return if (n > 0) "有 $n 集新的" else "看到第 ${h.episodeName} 集"
+    }
+
+    /** 觀看紀錄的文字：「看到第 03 集」「已看完」「已看完・有 2 集新的」 */
+    fun historyLabel(h: HistoryItem): String {
+        val n = newEpisodeCount(h)
+        return when {
+            n > 0 -> "已看完・有 $n 集新的"
+            h.finished -> "已看完"
+            else -> "看到第 ${h.episodeName} 集"
+        }
+    }
+
+    /** 用最新的作品資料更新集數（追番檢查、打開作品頁時）。要在主執行緒呼叫 */
+    fun noteEpisodes(d: AnimeDetail) {
+        val id = d.anime.id
+        val h = lastWatched(id)
+        val eps = h?.let { d.sources.getOrNull(it.source)?.episodes }
+        val value = if (h != null && eps != null && eps.size > h.episode + 1) LatestEpisodes(h.source, eps.size, eps.last().name) else null
+        if (latest[id] == value) return
+        if (value == null) latest.remove(id) else latest[id] = value
+        // 被擠出觀看紀錄的作品順便清掉
+        val ids = history.mapTo(HashSet()) { it.anime.id }
+        latest.keys.filter { it !in ids }.forEach { latest.remove(it) }
+        saveLatest()
+    }
+
+    private fun loadLatest(): Map<Int, LatestEpisodes> = runCatching {
+        val o = JSONObject(sp.getString("new_eps", "{}")!!)
+        o.keys().asSequence().mapNotNull { k ->
+            val x = o.getJSONObject(k)
+            k.toIntOrNull()?.let { it to LatestEpisodes(x.optInt("s"), x.optInt("n"), x.optString("last")) }
+        }.toMap()
+    }.getOrDefault(emptyMap())
+
+    private fun saveLatest() {
+        val o = JSONObject()
+        for ((id, l) in latest) o.put(id.toString(), JSONObject().put("s", l.source).put("n", l.count).put("last", l.lastName))
+        sp.edit().putString("new_eps", o.toString()).apply()
+    }
 
     fun removeHistory(id: Int) {
         history.removeAll { it.anime.id == id }

@@ -146,15 +146,25 @@ private fun DetailBody(d: AnimeDetail, related: Related?) {
         // 播放、收藏
         Row(Modifier.padding(horizontal = 16.dp), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
             if (d.sources.isNotEmpty()) {
-                val resume = last?.takeIf { it.source == source && it.episode < d.sources[source].episodes.size }
+                val eps = d.sources[source].episodes
+                val resume = last?.takeIf { it.source == source && it.episode < eps.size }
+                // 看完的連載出了新集：直接播下一集
+                val next = resume?.takeIf { it.finished && it.episode + 1 < eps.size }?.let { it.episode + 1 }
                 Button(
-                    onClick = { play(source, resume?.episode ?: 0) },
+                    onClick = { play(source, next ?: resume?.episode ?: 0) },
                     colors = ButtonDefaults.buttonColors(containerColor = Accent),
                     modifier = Modifier.weight(1f),
                 ) {
                     Icon(Icons.Filled.PlayArrow, contentDescription = null)
                     Spacer(Modifier.width(4.dp))
-                    Text(if (resume != null) "繼續看第 ${resume.episodeName} 集" else "開始播放", maxLines = 1)
+                    Text(
+                        when {
+                            next != null -> "看新的一集：第 ${eps[next].name} 集"
+                            resume != null -> "繼續看第 ${resume.episodeName} 集"
+                            else -> "開始播放"
+                        },
+                        maxLines = 1,
+                    )
                 }
             }
             val fav = Store.isFavorite(a.id)
